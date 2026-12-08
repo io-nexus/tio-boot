@@ -34,6 +34,8 @@ import nexus.io.tio.boot.http.handler.internal.StaticResourceHandler;
 import nexus.io.tio.boot.http.handler.internal.TioBootHttpRequestDispatcher;
 import nexus.io.tio.boot.http.handler.internal.TioServerSessionRateLimiter;
 import nexus.io.tio.boot.http.interceptor.DefaultHttpRequestInterceptorDispatcher;
+import nexus.io.tio.boot.module.GenericModule;
+import nexus.io.tio.boot.module.ModuleConfiguration;
 import nexus.io.tio.boot.server.TioBootAioListener;
 import nexus.io.tio.boot.env.EnvLoadedListeners;
 import nexus.io.tio.boot.server.TioBootServer;
@@ -95,13 +97,44 @@ public class TioApplicationContext implements Context {
 
   @Override
   public Context run(Class<?>[] primarySources, BootConfiguration tioBootConfiguration, String[] args) {
+    return run(primarySources, tioBootConfiguration, args, null);
+  }
+
+  public Context runModules(Class<?> primarySource, ModuleConfiguration configuration, GenericModule[] modules,
+      boolean standalone, String[] args) {
+    Class<?>[] primarySources = primarySource == null ? null : new Class<?>[] { primarySource };
+    return run(primarySources, () -> {
+      HttpRequestRouter router = tioBootServer.getRequestRouter();
+      configuration.beforeModules(router, modules);
+      for (GenericModule module : modules) {
+        module.config(router);
+      }
+      configuration.afterModules(router);
+    }, args, () -> {
+      if (standalone) {
+        EnvUtils.setDefault(ServerConfigKeys.APP_NAME, modules[0].serviceName());
+        EnvUtils.setDefault(ServerConfigKeys.SERVER_PORT, String.valueOf(modules[0].defaultPort()));
+      }
+      configuration.beforeStart();
+      for (GenericModule module : modules) {
+        module.beforeStart();
+      }
+    });
+  }
+
+  private Context run(Class<?>[] primarySources, BootConfiguration tioBootConfiguration, String[] args,
+      Runnable beforeConfiguration) {
     long scanClassStartTime = 0L;
     long scanClassEndTime = 0L;
 
     closed = false;
     // Build command arguments and load environment variables
     EnvUtils.load(args);
-    // let libraries add configuration (e.g. from a configuration center) before any setting is read
+    if (beforeConfiguration != null) {
+      beforeConfiguration.run();
+    }
+    // let libraries add configuration (e.g. from a configuration center) before any
+    // setting is read
     EnvLoadedListeners.fire(args);
     TioThreadUtils.start();
 
@@ -331,9 +364,9 @@ public class TioApplicationContext implements Context {
     if (usedHttpRequestHandler instanceof TioBootHttpRequestDispatcher) {
       dispatcherInitStart = System.currentTimeMillis();
       ((TioBootHttpRequestDispatcher) usedHttpRequestHandler).init(httpConfig, cacheFactory,
-          defaultHttpInterceptorDispatcher, httpRequestValidationInterceptor, httpRequestRouter,
-          groovyRouter, requestFunctionRouter, controllerRouter, forwardHandler, notFoundHandler,
-          requestStatisticsHandler, responseStatisticsHandler, staticResourceHandler);
+          defaultHttpInterceptorDispatcher, httpRequestValidationInterceptor, httpRequestRouter, groovyRouter,
+          requestFunctionRouter, controllerRouter, forwardHandler, notFoundHandler, requestStatisticsHandler,
+          responseStatisticsHandler, staticResourceHandler);
       dispatcherInitEnd = System.currentTimeMillis();
     }
 
@@ -396,7 +429,9 @@ public class TioApplicationContext implements Context {
           String method = route.getMethod() == null ? "ANY" : route.getMethod().name();
           sorted.put(method + " " + route.getPath(), route.getHandler());
         }
-        if (!sorted.isEmpty()) log.info("HTTP handler:\n{}", MapJsonUtils.toPrettyJson(sorted));
+        if (!sorted.isEmpty()) {
+          log.info("HTTP handler:\n{}", MapJsonUtils.toPrettyJson(sorted));
+        }
       }
       if (controllerRouter != null && scannedClasses != null) {
         ControllerFactory aopFactory = new AopControllerFactory();
@@ -439,7 +474,7 @@ public class TioApplicationContext implements Context {
   }
 
   private void sendError(String content, Exception e) {
-    final NotificationSender notificationSender =  TioAppCan.me().getNotificationSender();
+    final NotificationSender notificationSender = TioAppCan.me().getNotificationSender();
     if (notificationSender != null) {
       String warningName = "TioApplicationContext";
       String level = "LeveL 0";
@@ -546,8 +581,8 @@ public class TioApplicationContext implements Context {
 
   /**
    * When {@code server.shutdown.hook=true}, registers a JVM shutdown hook that
-   * calls {@link #close()} on SIGTERM or Ctrl+C, so listeners and destroy
-   * methods run (for example to deregister from a service registry).
+   * calls {@link #close()} on SIGTERM or Ctrl+C, so listeners and destroy methods
+   * run (for example to deregister from a service registry).
    */
   private void registerShutdownHook() {
     if (shutdownHook != null || !EnvUtils.getBoolean(SERVER_SHUTDOWN_HOOK, false)) {
