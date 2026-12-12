@@ -16,6 +16,10 @@
 
 Tio-Boot is a new generation Java web development framework that is faster, smaller, and simpler! It offers 2 to 3 times higher concurrency, saves 1/3 to 1/2 of memory, starts up 5 to 10 times faster, and reduces package size by 1/2 to 1/10. Built on Java AIO, Tio-Boot enables a 2-core 4G Linux server to handle tens of thousands of concurrent connections.
 
+### WebSocket receive limit (2.1.9)
+
+`server.websocket.max-message-size` caps both a single frame and the reassembled message in bytes (default `524288`, valid range `1`–`2147483633`). For example, set `server.websocket.max-message-size=33554432` for 32 MiB. Standalone servers can call `WebsocketServerConfig.setMaxMessageSize(int)`. The server closes oversized messages with code 1009 and answers PING with PONG, including between fragments.
+
 ### Key Features
 
 1. **Based on Java AIO and T-IO:** Utilizes Java asynchronous I/O and T-IO for high efficiency.

@@ -15,6 +15,10 @@
 
 Tio-Boot 是新一代 Java Web 开发框架：更快、更小、更简单！它提供 2 到 3 倍的高并发，节省 1/3 到 1/2 的内存，启动速度快 5 到 10 倍，打包体积可缩小到原来的 1/2 到 1/10。Tio-Boot 基于 Java AIO 构建，能够让一台 2 核 4G 的 Linux 服务器处理上万的并发连接。
 
+### WebSocket 接收上限（2.1.9）
+
+`server.websocket.max-message-size` 同时限制单帧和分片合并后的消息大小，单位为字节，默认 `524288`，取值范围 `1`–`2147483633`。例如 `server.websocket.max-message-size=33554432` 表示 32 MiB。独立服务器可调用 `WebsocketServerConfig.setMaxMessageSize(int)`。消息超限时服务器以 1009 关闭连接，分片之间的 PING 也会收到 PONG。
+
 ### 主要特点
 
 1. **基于 Java AIO 和 T-IO:** 利用 Java 异步 I/O 和 T-IO 提供高效性能。
