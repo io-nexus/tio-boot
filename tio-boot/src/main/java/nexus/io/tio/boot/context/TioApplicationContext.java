@@ -228,6 +228,7 @@ public class TioApplicationContext implements Context {
     }
 
     WebsocketServerConfig wsServerConfig = new WebsocketServerConfig(port);
+    wsServerConfig.setMaxMessageSize(EnvUtils.getInt(WebsocketServerConfig.MAX_MESSAGE_SIZE_KEY, wsServerConfig.getMaxMessageSize()));
 
     // Configure TCP
     ServerAioHandler serverAioHandler = tioBootServer.getServerAioHandler();

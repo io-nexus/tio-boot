@@ -11,11 +11,12 @@ public class WebSocketPacket extends Packet {
 
   private static final long serialVersionUID = 4506947563506841436L;
   /**
-   * 消息体最多为多少
+   * @deprecated Unused legacy value. MAX_BODY_LENGTH is the server default.
    */
-  public static final int MAX_LENGTH_OF_BODY = (int) (1024 * 1024 * 2.1); //只支持多少M数据
+  @Deprecated
+  public static final int MAX_LENGTH_OF_BODY = (int) (1024 * 1024 * 2.1);
   public static final int MINIMUM_HEADER_LENGTH = 2;
-  public static final int MAX_BODY_LENGTH = 1024 * 512; //最多接受的1024 * 512(半M)数据
+  public static final int MAX_BODY_LENGTH = 1024 * 512;
   public static final String CHARSET_NAME = "utf-8";
   /**
    * 是否是握手包

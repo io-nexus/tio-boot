@@ -1,11 +1,11 @@
 package nexus.io.tio.websocket.server;
 
+import java.io.ByteArrayOutputStream;
 import java.io.UnsupportedEncodingException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import nexus.io.tio.core.pool.EncodedBuffer;
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 import org.slf4j.Logger;
@@ -38,10 +38,15 @@ import nexus.io.tio.websocket.server.handler.IWebSocketHandler;
 
 public class WebsocketServerAioHandler implements ServerAioHandler {
   private static Logger log = LoggerFactory.getLogger(WebsocketServerAioHandler.class);
-  /**
-   * value: List<WsRequest>
-   */
   private static final String NOT_FINAL_WEBSOCKET_PACKET_PARTS = "TIO_N_F_W_P_P";
+
+  private static class Fragments extends ByteArrayOutputStream {
+    final Opcode opcode;
+
+    Fragments(Opcode opcode) {
+      this.opcode = opcode;
+    }
+  }
 
   /**
    * SEC_WEBSOCKET_KEY后缀
@@ -63,7 +68,6 @@ public class WebsocketServerAioHandler implements ServerAioHandler {
     this.wsMsgHandler = wsMsgHandler;
   }
 
-  @SuppressWarnings("unchecked")
   @Override
   public WebSocketRequest decode(ByteBuffer buffer, int limit, int position, int readableLength, ChannelContext channelContext) throws TioDecodeException {
     WebSocketSessionContext wsSessionContext = (WebSocketSessionContext) channelContext.get();
@@ -91,55 +95,42 @@ public class WebsocketServerAioHandler implements ServerAioHandler {
       return wsRequestPacket;
     }
 
-    WebSocketRequest websocketPacket = WebSocketServerDecoder.decode(buffer, channelContext);
-
-    if (websocketPacket != null) {
-      if (!websocketPacket.isWsEof()) { // 数据包尚未完成
-        List<WebSocketRequest> parts = (List<WebSocketRequest>) channelContext.getAttribute(NOT_FINAL_WEBSOCKET_PACKET_PARTS);
-        if (parts == null) {
-          parts = new ArrayList<>();
-          channelContext.setAttribute(NOT_FINAL_WEBSOCKET_PACKET_PARTS, parts);
-        }
-        parts.add(websocketPacket);
-      } else {
-        List<WebSocketRequest> parts = (List<WebSocketRequest>) channelContext.getAttribute(NOT_FINAL_WEBSOCKET_PACKET_PARTS);
-        if (parts != null) {
-          channelContext.setAttribute(NOT_FINAL_WEBSOCKET_PACKET_PARTS, null);
-
-          parts.add(websocketPacket);
-          WebSocketRequest first = parts.get(0);
-          websocketPacket.setWsOpcode(first.getWsOpcode());
-
-          int allBodyLength = 0;
-          for (WebSocketRequest wsRequest : parts) {
-            allBodyLength += wsRequest.getBody().length;
-          }
-
-          byte[] allBody = new byte[allBodyLength];
-          Integer index = 0;
-          for (WebSocketRequest wsRequest : parts) {
-            System.arraycopy(wsRequest.getBody(), 0, allBody, index, wsRequest.getBody().length);
-            index += wsRequest.getBody().length;
-          }
-          websocketPacket.setBody(allBody);
-        }
-
-        HttpRequest handshakeRequest = wsSessionContext.getHandshakeRequest();
-        if (websocketPacket.getWsOpcode() != Opcode.BINARY) {
-          byte[] bodyBs = websocketPacket.getBody();
-          if (bodyBs != null) {
-            try {
-              String text = new String(bodyBs, handshakeRequest.getCharset());
-              websocketPacket.setWsBodyText(text);
-            } catch (UnsupportedEncodingException e) {
-              log.error(e.toString(), e);
-            }
-          }
-        }
-      }
+    Fragments parts = (Fragments) channelContext.getAttribute(NOT_FINAL_WEBSOCKET_PACKET_PARTS);
+    WebSocketRequest packet;
+    try {
+      packet = WebSocketServerDecoder.decode(buffer, channelContext, wsServerConfig.getMaxMessageSize(), parts == null ? 0 : parts.size());
+    } catch (WebSocketServerDecoder.MessageTooLargeException e) {
+      // Stop decoding immediately, but let the asynchronous write finish before closing TCP.
+      if (channelContext.decodeTask != null) channelContext.decodeTask.close();
+      channelContext.setAttribute(NOT_FINAL_WEBSOCKET_PACKET_PARTS, null);
+      log.warn("{} {}; closing with 1009", channelContext, e.getMessage());
+      byte[] reason = "Message too large".getBytes(StandardCharsets.UTF_8);
+      WebSocketResponse close = WebSocketResponse.fromBytes(ByteBuffer.allocate(2 + reason.length).putShort((short) 1009).put(reason).array());
+      close.setWsOpcode(Opcode.CLOSE);
+      close.setKeepConnection(false);
+      if (!Tio.send(channelContext, close)) Tio.remove(channelContext, "WebSocket close write failed");
+      return null;
     }
-
-    return websocketPacket;
+    if (packet == null || packet.getWsOpcode().getCode() >= 8) return packet;
+    if ((packet.getWsOpcode() == Opcode.NOT_FIN) != (parts != null)) {
+      throw new TioDecodeException("Invalid WebSocket continuation");
+    }
+    if (!packet.isWsEof() || parts != null) {
+      if (parts == null) {
+        parts = new Fragments(packet.getWsOpcode());
+        channelContext.setAttribute(NOT_FINAL_WEBSOCKET_PACKET_PARTS, parts);
+      }
+      parts.write(packet.getBody(), 0, packet.getBody().length);
+      if (!packet.isWsEof()) return packet;
+      channelContext.setAttribute(NOT_FINAL_WEBSOCKET_PACKET_PARTS, null);
+      packet.setWsOpcode(parts.opcode);
+      packet.setBody(parts.toByteArray());
+      packet.setWsBodyLength(parts.size());
+    }
+    if (packet.getWsOpcode() == Opcode.TEXT) {
+      packet.setWsBodyText(new String(packet.getBody(), StandardCharsets.UTF_8));
+    }
+    return packet;
   }
 
   @Override
@@ -175,13 +166,8 @@ public class WebsocketServerAioHandler implements ServerAioHandler {
 
   private WebSocketResponse h(WebSocketRequest websocketPacket, byte[] bytes, Opcode opcode, ChannelContext channelContext) throws Exception {
     WebSocketResponse wsResponse = null;
-    String charset = channelContext.getTioConfig().getCharset();
     if (opcode == Opcode.TEXT) {
-      if (bytes == null || bytes.length == 0) {
-        Tio.remove(channelContext, "Incorrect websocket packet, body is empty.");
-        return null;
-      }
-      String text = new String(bytes, charset);
+      String text = websocketPacket.getWsBodyText();
       Object retObj = wsMsgHandler.onText(websocketPacket, text, channelContext);
       String methodName = "onText";
       wsResponse = processRetObj(retObj, methodName, channelContext);
@@ -195,10 +181,11 @@ public class WebsocketServerAioHandler implements ServerAioHandler {
       String methodName = "onBytes";
       wsResponse = processRetObj(retObj, methodName, channelContext);
       return wsResponse;
-    } else if (opcode == Opcode.PING || opcode == Opcode.PONG) {
-      if (log.isDebugEnabled()) {
-        log.debug("received" + opcode);
-      }
+    } else if (opcode == Opcode.PING) {
+      WebSocketResponse pong = WebSocketResponse.fromBytes(bytes);
+      pong.setWsOpcode(Opcode.PONG);
+      return pong;
+    } else if (opcode == Opcode.PONG) {
       return null;
     } else if (opcode == Opcode.CLOSE) {
       Object retObj = wsMsgHandler.onClose(websocketPacket, bytes, channelContext);
