@@ -9,6 +9,17 @@ import nexus.io.tio.websocket.common.WebSocketPacket;
  */
 public class WebsocketServerConfig extends HttpConfig {
   public static final String MAX_MESSAGE_SIZE_KEY = "server.websocket.max-message-size";
+  public static final String PER_MESSAGE_DEFLATE_KEY = "server.websocket.permessage-deflate";
+  private boolean perMessageDeflate = true;
+
+  public boolean isPerMessageDeflate() {
+    return perMessageDeflate;
+  }
+
+  public void setPerMessageDeflate(boolean enabled) {
+    perMessageDeflate = enabled;
+  }
+
   private int maxMessageSize = WebSocketPacket.MAX_BODY_LENGTH;
 
   public int getMaxMessageSize() {

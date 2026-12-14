@@ -16,6 +16,15 @@ public class WebSocketSessionContext {
    * 是否已经握过手
    */
   private boolean isHandshaked = false;
+  private boolean perMessageDeflate;
+
+  public boolean isPerMessageDeflate() {
+    return perMessageDeflate;
+  }
+
+  public void setPerMessageDeflate(boolean enabled) {
+    perMessageDeflate = enabled;
+  }
 
   /**
    * websocket 握手请求包

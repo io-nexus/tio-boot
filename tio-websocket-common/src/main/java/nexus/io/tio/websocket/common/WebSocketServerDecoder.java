@@ -25,12 +25,19 @@ public class WebSocketServerDecoder {
   }
 
   public static WebSocketRequest decode(ByteBuffer buf, ChannelContext context, int max, int previous) throws TioDecodeException {
+    return frame(buf, context, max, previous, new WebSocketRequest());
+  }
+
+  static <P extends WebSocketPacket> P frame(ByteBuffer buf, ChannelContext context, int max, int previous, P packet) throws TioDecodeException {
     int available = buf.remaining();
     if (available < 2) return waitFor(context, 2);
     byte first = buf.get();
     Opcode opcode = Opcode.valueOf((byte) (first & 15));
     boolean fin = (first & 0x80) != 0;
     boolean control = (first & 8) != 0;
+    if ((first & 0x30) != 0 || ((first & 0x40) != 0 && (control || opcode == Opcode.NOT_FIN || !PerMessageDeflate.enabled(context)))) {
+      throw new TioDecodeException("Invalid WebSocket reserved bits");
+    }
     byte second = buf.get();
     boolean masked = (second & 0x80) != 0;
     long length = second & 127;
@@ -56,7 +63,6 @@ public class WebSocketServerDecoder {
     if (masked) {
       for (int i = 0; i < body.length; i++) body[i] ^= mask[i % 4];
     }
-    WebSocketRequest packet = new WebSocketRequest();
     packet.setWsEof(fin);
     packet.setWsHasMask(masked);
     packet.setWsMask(mask);
@@ -66,7 +72,7 @@ public class WebSocketServerDecoder {
     return packet;
   }
 
-  private static WebSocketRequest waitFor(ChannelContext context, int bytes) {
+  private static <P extends WebSocketPacket> P waitFor(ChannelContext context, int bytes) {
     if (context != null) context.setPacketNeededLength(bytes);
     return null;
   }

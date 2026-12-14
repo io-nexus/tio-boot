@@ -30,12 +30,12 @@ public class WebSocketServerEncoder {
   }
 
   public static ByteBuffer encode(WebSocketResponse wsResponse, TioConfig tioConfig, ChannelContext channelContext) {
-    return WebSocketEncoder.encode(wsResponse, false, ByteBuffer::allocate);
+    return WebSocketEncoder.encode(wsResponse, false, channelContext, ByteBuffer::allocate);
   }
 
   public static EncodedBuffer encodeBuffer(WebSocketResponse wsResponse, TioConfig tioConfig, ChannelContext channelContext) {
     return EncodedBuffer.encodePooled(allocator -> {
-      ByteBuffer buffer = WebSocketEncoder.encode(wsResponse, false, allocator);
+      ByteBuffer buffer = WebSocketEncoder.encode(wsResponse, false, channelContext, allocator);
       buffer.flip();
       return buffer;
     });
