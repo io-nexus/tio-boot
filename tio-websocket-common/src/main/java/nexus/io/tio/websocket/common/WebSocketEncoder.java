@@ -41,15 +41,8 @@ final class WebSocketEncoder {
     int headerLength = length < 126 ? 2 : length <= 65535 ? 4 : 10;
     long frameLength = length + headerLength + (masked ? 4 : 0);
     if (frameLength > Integer.MAX_VALUE) throw new IllegalArgumentException("WebSocket frame is too large");
-    byte opcode = packet.getWsOpcode().getCode();
     ByteBuffer output = allocator.apply((int) frameLength).order(ByteOrder.BIG_ENDIAN);
-    output.put((byte) (fin | rsv | (opcode & 0x0f)));
-    int maskBit = masked ? 0x80 : 0;
-    if (length < 126) output.put((byte) (maskBit | (int) length));
-    else if (length <= 65535) { output.put((byte) (maskBit | 126)); output.putShort((short) length); }
-    else { output.put((byte) (maskBit | 127)); output.putLong(length); }
-    int mask = masked ? MASK_RANDOM.nextInt() : 0;
-    if (masked) output.putInt(mask);
+    int mask = header(output, packet.getWsOpcode(), fin | rsv, length, masked);
     int offset = 0;
     if (compressed != null) {
       for (byte[] part : compressed.parts) {
@@ -65,11 +58,23 @@ final class WebSocketEncoder {
     return output;
   }
 
+  static int header(ByteBuffer output, Opcode opcode, int flags, long length, boolean masked) {
+    output.put((byte) (flags | (opcode.getCode() & 0x0f)));
+    int maskBit = masked ? 0x80 : 0;
+    if (length < 126) output.put((byte) (maskBit | (int) length));
+    else if (length <= 65535) { output.put((byte) (maskBit | 126)); output.putShort((short) length); }
+    else { output.put((byte) (maskBit | 127)); output.putLong(length); }
+    int mask = masked ? MASK_RANDOM.nextInt() : 0;
+    if (masked) output.putInt(mask);
+    return mask;
+  }
+
+  static byte masked(byte value, int mask, int offset) {
+    return (byte) (value ^ (mask >>> ((3 - (offset & 3)) * 8)));
+  }
+
   private static void writeBody(ByteBuffer output, byte[] body, int length, boolean masked, int mask, int offset) {
     if (!masked) { output.put(body, 0, length); return; }
-    for (int i = 0; i < length; i++) {
-      int shift = (3 - ((offset + i) & 3)) * 8;
-      output.put((byte) (body[i] ^ (mask >>> shift)));
-    }
+    for (int i = 0; i < length; i++) output.put(masked(body[i], mask, offset + i));
   }
 }

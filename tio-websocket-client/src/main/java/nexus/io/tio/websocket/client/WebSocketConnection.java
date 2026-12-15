@@ -30,6 +30,7 @@ import nexus.io.tio.websocket.common.PerMessageDeflate;
 import nexus.io.tio.websocket.common.WebSocketClientEncoder;
 import nexus.io.tio.websocket.common.WebSocketMessageDecoder;
 import nexus.io.tio.websocket.common.WebSocketPacket;
+import nexus.io.tio.websocket.common.WebSocketText;
 
 /** Single-use, pull-based connection. The caller owns the read loop; no thread pool or reconnects. */
 public final class WebSocketConnection implements Closeable {
@@ -178,6 +179,16 @@ public final class WebSocketConnection implements Closeable {
 
   public void send(byte[] body, boolean binary) throws IOException {
     write(binary ? Opcode.BINARY : Opcode.TEXT, body);
+  }
+
+  public void send(WebSocketText text) throws IOException {
+    writes.lock();
+    try {
+      text.writeClientFrame(out, decoder != null);
+      out.flush();
+    } finally {
+      writes.unlock();
+    }
   }
 
   private void write(Opcode opcode, byte[] body) throws IOException {

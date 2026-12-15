@@ -109,20 +109,25 @@ public final class PerMessageDeflate {
     try {
       for (int i = 0; i < inputs.length; i++) {
         deflater.setInput(inputs[i]);
-        boolean last = i == inputs.length - 1;
-        int flush = last ? Deflater.SYNC_FLUSH : Deflater.NO_FLUSH;
-        do {
-          byte[] buffer = out.writable(length);
-          out.advance(deflater.deflate(buffer, out.used, buffer.length - out.used, flush));
-          if (out.size >= length) return false;
-        } while (!deflater.needsInput() || (last && out.used == out.current.length));
+        if (!compressPart(deflater, length, out, i == inputs.length - 1)) return false;
       }
-      if (out.size < 4) return false;
-      out.size -= 4; // Omit the sync-flush suffix even if it spans chunks.
-      return true;
+      return inputs.length != 0;
     } finally {
       deflater.end();
     }
+  }
+
+  static boolean compressPart(Deflater deflater, int length, Chunks out, boolean last) {
+    int flush = last ? Deflater.SYNC_FLUSH : Deflater.NO_FLUSH;
+    do {
+      byte[] buffer = out.writable(length);
+      out.advance(deflater.deflate(buffer, out.used, buffer.length - out.used, flush));
+      if (out.size >= length) return false;
+    } while (!deflater.needsInput() || (last && out.used == out.current.length));
+    if (!last) return true;
+    if (out.size < 4) return false;
+    out.size -= 4; // Omit the sync-flush suffix even if it spans chunks.
+    return true;
   }
 
   /** One reader per connection. Only the peer's compressed messages advance the dictionary. */
