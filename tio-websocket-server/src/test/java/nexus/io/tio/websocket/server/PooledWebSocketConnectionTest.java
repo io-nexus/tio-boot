@@ -169,6 +169,57 @@ public class PooledWebSocketConnectionTest {
     assertEquals(Integer.valueOf(200014), context.packetNeededLength);
   }
 
+  @Test public void largeTextDoesNotAccumulateASecondFullFrameInDirectMemory() throws Exception {
+    WebsocketServerConfig ws = new WebsocketServerConfig(0, false);
+    ws.setMaxMessageSize(2 * 1024 * 1024);
+    ServerTioConfig config = new ServerTioConfig("large-text");
+    java.util.List<WebSocketRequest> frames = new java.util.ArrayList<>();
+    config.setServerAioHandler(new WebsocketServerAioHandler(ws, new Echo() {
+      public Object onText(WebSocketRequest r, String s, ChannelContext x) { frames.add(r); return null; }
+    }));
+    config.init();
+    ServerChannelContext context = new ServerChannelContext(config);
+    context.setClientNode(new nexus.io.tio.core.Node("127.0.0.1", 1234));
+    context.setClosed(false);
+    new nexus.io.tio.core.ReadCompletionHandler(context);
+    WebSocketSessionContext session = new WebSocketSessionContext();
+    session.setHandshaked(true);
+    context.set(session);
+    java.lang.reflect.Field field = context.decodeTask.getClass().getDeclaredField("accumulation");
+    field.setAccessible(true);
+    byte[] text = new byte[1048576 + 103];
+    java.util.Arrays.fill(text, (byte) 'x');
+    byte[] unicode = "中文😀".getBytes(StandardCharsets.UTF_8);
+    System.arraycopy(unicode, 0, text, 65534, unicode.length);
+    ByteArrayOutputStream wire = new ByteArrayOutputStream();
+    send(wire, Opcode.TEXT, true, text);
+    int firstSize = wire.size();
+    send(wire, Opcode.TEXT, true, new byte[]{'z'});
+    byte[] bytes = wire.toByteArray();
+    for (int offset = 0; offset < bytes.length;) {
+      int n = Math.min(offset < 14 ? 1 : 8191, bytes.length - offset);
+      context.decodeTask.decode(context, ByteBuffer.wrap(bytes, offset, n));
+      java.util.Arrays.fill(bytes, offset, offset + n, (byte) 0);
+      offset += n;
+      if (offset > 16384 && offset < firstSize) assertNull(field.get(context.decodeTask));
+    }
+    assertEquals(2, frames.size());
+    assertArrayEquals(text, frames.get(0).getBody());
+    assertEquals(new String(text, StandardCharsets.UTF_8), frames.get(0).getWsBodyText());
+    assertEquals(firstSize, frames.get(0).getByteCount());
+    assertEquals("z", frames.get(1).getWsBodyText());
+    assertEquals(bytes.length - firstSize, frames.get(1).getByteCount());
+
+    java.lang.reflect.Field pending = context.decodeTask.getClass().getDeclaredField("pending");
+    pending.setAccessible(true);
+    assertNull(pending.get(context.decodeTask));
+    context.decodeTask.decode(context, ByteBuffer.wrap(wire.toByteArray(), 0, 600000));
+    assertNotNull(pending.get(context.decodeTask));
+    context.decodeTask.close();
+    assertNull(pending.get(context.decodeTask));
+    assertEquals(2, frames.size());
+  }
+
   @Test public void doesNotTruncateLongLength() throws Exception {
     assertTooLarge((1L << 32) + 1);
     assertTooLarge(Long.MIN_VALUE);

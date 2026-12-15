@@ -31,6 +31,36 @@ public class TioJsonKitTest {
   }
 
   @Test
+  public void largePlainFieldsDoNotGrowTheScratchBuilder() {
+    char[] chars = new char[1048576];
+    Arrays.fill(chars, 'x');
+    String field = new String(chars) + "中文😀";
+    JsonResult result = new JsonResult();
+    result.addChar('[');
+    new TioJsonKit.StrToJson().toJson(field, 1, result);
+    result.addChar(',');
+    result.addStr(field);
+    result.addChar(']');
+    assertTrue(result.sb.capacity() < 1024);
+    String expected = "[\"" + field + "\",\"" + field + "\"]";
+    assertEquals(expected.length(), result.length());
+    assertEquals(expected, result.toString());
+    byte[] bytes = result.toBytes();
+    assertEquals(expected.length(), bytes.length);
+    for (int i = 0; i < bytes.length; i++) assertEquals((byte) expected.charAt(i), bytes[i]);
+    assertEquals(expected, result.toString());
+    result.clear();
+    assertEquals(0, result.length());
+    result.addStr("next");
+    assertEquals("\"next\"", result.toString());
+    for (String suffix : new String[]{"\n", "\\", "\"", "\u007f", "\u009f", "\u2028"}) {
+      StringBuilder escaped = new StringBuilder();
+      TioJsonKit.escape(field + suffix, escaped);
+      assertEquals(escaped.toString(), TioJson.getJson().toJson(field + suffix));
+    }
+  }
+
+  @Test
   public void oversizedBackingBufferIsNotRetainedByWorker() {
     JsonResult result = new JsonResult();
     char[] text = new char[65536];

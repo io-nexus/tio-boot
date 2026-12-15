@@ -40,12 +40,15 @@ public class WebSocketServerDecoder {
     if (available < frameSize) return waitFor(context, frameSize);
     byte[] mask = masked ? ByteBufferUtils.readBytes(buf, 4) : null;
     byte[] body = ByteBufferUtils.readBytes(buf, length);
-    if (masked) {
-      for (int i = 0; i < body.length; i++) body[i] ^= mask[i % 4];
-    }
+    unmask(body, 0, length, mask, 0);
     packet.setWsMask(mask);
     packet.setBody(body);
     return packet;
+  }
+
+  static void unmask(byte[] target, int offset, int length, byte[] mask, int received) {
+    if (mask == null) return;
+    for (int i = 0; i < length; i++) target[offset + i] ^= mask[(received + i) & 3];
   }
 
   static int headerSize(byte second) {

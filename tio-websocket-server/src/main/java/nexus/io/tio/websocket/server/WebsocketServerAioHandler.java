@@ -87,9 +87,8 @@ public class WebsocketServerAioHandler implements ServerAioHandler {
       return wsRequestPacket;
     }
 
-    WebSocketRequest packet;
     try {
-      packet = WebSocketMessageDecoder.decode(buffer, channelContext, wsServerConfig.getMaxMessageSize(), new WebSocketRequest());
+      return WebSocketMessageDecoder.decodeRequest(buffer, channelContext, wsServerConfig.getMaxMessageSize());
     } catch (WebSocketServerDecoder.MessageTooLargeException e) {
       // Stop decoding immediately, but let the asynchronous write finish before closing TCP.
       if (channelContext.decodeTask != null) channelContext.decodeTask.close();
@@ -101,10 +100,6 @@ public class WebsocketServerAioHandler implements ServerAioHandler {
       if (!Tio.send(channelContext, close)) Tio.remove(channelContext, "WebSocket close write failed");
       return null;
     }
-    if (packet != null && packet.isWsEof() && packet.getWsOpcode() == Opcode.TEXT) {
-      packet.setWsBodyText(new String(packet.getBody(), StandardCharsets.UTF_8));
-    }
-    return packet;
   }
 
   @Override

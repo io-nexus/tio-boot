@@ -204,7 +204,7 @@ public class TioJsonKit {
 
   static class StrToJson implements TioToJson<String> {
     public void toJson(String str, int depth, JsonResult ret) {
-      escape(str, ret.sb);
+      ret.addStr(str);
     }
   }
 
@@ -647,6 +647,15 @@ public class TioJsonKit {
 
   private static final String HEX = "0123456789ABCDEF";
 
+  private static boolean needsEscape(char ch) {
+    return ch < ' ' || ch == '"' || ch == '\\' || (ch >= 0x7f && ch <= 0x9f) || (ch >= 0x2000 && ch <= 0x20ff);
+  }
+
+  static boolean needsEscape(String s) {
+    for (int i = 0; i < s.length(); i++) if (needsEscape(s.charAt(i))) return true;
+    return false;
+  }
+
   public static void escape(String s, StringBuilder sb) {
     int len = s.length();
     // Leave room for quotes and escapes when a large field outgrows the builder.
@@ -657,7 +666,7 @@ public class TioJsonKit {
     int start = 0;
     for (int i = 0; i < len; i++) {
       char ch = s.charAt(i);
-      if (ch >= ' ' && ch != '"' && ch != '\\' && (ch < 0x7f || ch > 0x9f) && (ch < 0x2000 || ch > 0x20ff)) continue;
+      if (!needsEscape(ch)) continue;
       if (start < i) sb.append(s, start, i);
       start = i + 1;
       switch (ch) {

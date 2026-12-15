@@ -4,8 +4,12 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import nexus.io.tio.core.ChannelContext;
 import nexus.io.tio.core.exception.TioDecodeException;
+import nexus.io.tio.core.task.DecodeTask;
+import nexus.io.tio.core.utils.ByteBufferUtils;
 
 /** Both endpoints unmask and join fragments before inflating a message. */
 public final class WebSocketMessageDecoder {
@@ -22,6 +26,70 @@ public final class WebSocketMessageDecoder {
   }
 
   private WebSocketMessageDecoder() {}
+
+  public static WebSocketRequest decodeRequest(ByteBuffer buffer, ChannelContext context, int max) throws TioDecodeException {
+    int start = buffer.position();
+    WebSocketRequest frame = new WebSocketRequest();
+    WebSocketRequest packet = decode(buffer, context, max, frame);
+    if (packet != null) {
+      if (packet.isWsEof() && packet.getWsOpcode() == Opcode.TEXT) {
+        packet.setWsBodyText(new String(packet.getBody(), StandardCharsets.UTF_8));
+      }
+      return packet;
+    }
+    // frame() has validated and consumed the header, but not the mask or payload.
+    if (frame.getWsBodyLength() >= 1048576 && frame.isWsEof() && frame.getWsOpcode() == Opcode.TEXT
+        && (buffer.get(start) & 0x40) == 0 && context.getAttribute(PARTS) == null && context.decodeTask != null) {
+      if (frame.isWsHasMask() && buffer.remaining() < 4) {
+        context.setPacketNeededLength(buffer.position() - start + 4);
+        return null;
+      }
+      LargeText reader = new LargeText(frame);
+      if (context.decodeTask.continueWith(reader)) {
+        if (frame.isWsHasMask()) frame.setWsMask(ByteBufferUtils.readBytes(buffer, 4));
+        return reader.read(buffer);
+      }
+    }
+    return null;
+  }
+
+  /** Never reserve a full frame from its header alone. Keep at most half in temporary blocks. */
+  private static final class LargeText implements DecodeTask.PacketReader {
+    private static final int BLOCK = 65536;
+    private final WebSocketRequest frame;
+    private final ArrayList<byte[]> blocks = new ArrayList<>();
+    private int received;
+
+    LargeText(WebSocketRequest frame) { this.frame = frame; }
+
+    @Override public WebSocketRequest read(ByteBuffer input) {
+      int length = (int) frame.getWsBodyLength();
+      byte[] body = frame.getBody();
+      if (body == null && input.remaining() >= length / 2 - received) {
+        body = new byte[length];
+        int offset = 0;
+        for (byte[] block : blocks) {
+          int n = Math.min(received - offset, BLOCK);
+          System.arraycopy(block, 0, body, offset, n);
+          offset += n;
+        }
+        blocks.clear();
+        frame.setBody(body);
+      }
+      while (input.hasRemaining() && received < length) {
+        int offset = body == null ? received % BLOCK : received;
+        if (body == null && offset == 0) blocks.add(new byte[BLOCK]);
+        byte[] target = body == null ? blocks.get(blocks.size() - 1) : body;
+        int n = Math.min(input.remaining(), target.length - offset);
+        input.get(target, offset, n);
+        WebSocketServerDecoder.unmask(target, offset, n, frame.getWsMask(), received);
+        received += n;
+      }
+      if (received != length) return null;
+      frame.setWsBodyText(new String(body, StandardCharsets.UTF_8));
+      return frame;
+    }
+  }
 
   public static <P extends WebSocketPacket> P decode(ByteBuffer buffer, ChannelContext context, int max, P packet) throws TioDecodeException {
     Fragments parts = (Fragments) context.getAttribute(PARTS);

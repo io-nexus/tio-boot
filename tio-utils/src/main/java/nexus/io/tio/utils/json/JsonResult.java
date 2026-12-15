@@ -8,6 +8,7 @@ import java.text.SimpleDateFormat;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
@@ -30,6 +31,8 @@ public class JsonResult {
 
   // StringBuilder 内部对 int、long、double、float 数据写入有优化
   StringBuilder sb = new StringBuilder();
+  private ArrayList<String> parts;
+  private int prefixLength;
 
   String datePattern;
   String timestampPattern;
@@ -56,6 +59,8 @@ public class JsonResult {
 
   public void clear() {
     inUse = false;
+    parts = null;
+    prefixLength = 0;
 
     // 释放空间占用过大的缓存
     if (sb.capacity() > TioJsonKit.maxBufferSize) {
@@ -66,11 +71,14 @@ public class JsonResult {
   }
 
   public String toString() {
-    return sb.toString();
+    if (parts == null) return sb.toString();
+    String[] strings = parts.toArray(new String[parts.size() + 1]);
+    strings[parts.size()] = sb.toString();
+    return String.join("", strings);
   }
 
   public byte[] toBytes() {
-    IntStream intStream = sb.chars();
+    IntStream intStream = parts == null ? sb.chars() : IntStream.concat(parts.stream().flatMapToInt(String::chars), sb.chars());
     try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
       intStream.forEach(c -> {
         baos.write(c);
@@ -82,7 +90,7 @@ public class JsonResult {
   }
 
   public int length() {
-    return sb.length();
+    return prefixLength + sb.length();
   }
 
   public void addChar(char ch) {
@@ -95,6 +103,17 @@ public class JsonResult {
   }
 
   public void addStr(String str) {
+    // Keep large immutable fields by reference until the final join instead of growing the scratch builder.
+    if (str.length() >= 1048576 && !TioJsonKit.needsEscape(str)) {
+      if (parts == null) parts = new ArrayList<>();
+      sb.append('"');
+      parts.add(sb.toString());
+      parts.add(str);
+      prefixLength += sb.length() + str.length();
+      sb.setLength(0);
+      sb.append('"');
+      return;
+    }
     TioJsonKit.escape(str, sb);
   }
 

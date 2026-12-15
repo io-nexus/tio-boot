@@ -34,9 +34,22 @@ public class DecodeTask {
    */
   private ByteBuffer lastByteBuffer = null;
   private VirtualBuffer accumulation;
+  private PacketReader pending;
+  private int consumed;
   private boolean decoding;
   private volatile boolean closed;
   private final ReentrantLock decodeLock = new ReentrantLock();
+
+  /** A decoder that owns a partial packet can consume subsequent reads without replaying its prefix. */
+  public interface PacketReader {
+    Packet read(ByteBuffer input) throws Exception;
+  }
+
+  public boolean continueWith(PacketReader reader) {
+    if (!decodeLock.isHeldByCurrentThread() || !decoding) return false;
+    pending = reader;
+    return true;
+  }
 
   /** Returned packets must own their payload; decoder input is valid only during decode. */
   public void close() {
@@ -45,7 +58,10 @@ public class DecodeTask {
     // active, its finally block owns the release (also safe for reentrant close).
     if (decodeLock.tryLock()) {
       try {
-        if (!decoding) releaseAccumulation();
+        if (!decoding) {
+          pending = null;
+          releaseAccumulation();
+        }
       } finally {
         decodeLock.unlock();
       }
@@ -113,6 +129,7 @@ public class DecodeTask {
       try {
         decodeAvailable(channelContext, byteBuffer);
       } catch (Throwable error) {
+        pending = null;
         releaseAccumulation();
         throw error;
       } finally {
@@ -140,7 +157,9 @@ public class DecodeTask {
       int readableLength = limit - initPosition;
       Packet packet = null;
       try {
-        if (channelContext.packetNeededLength != null) {
+        if (pending != null) {
+          packet = pending.read(byteBuffer);
+        } else if (channelContext.packetNeededLength != null) {
           if (log.isDebugEnabled()) {
             log.debug("{}, Length required for decoding:{}", channelContext, channelContext.packetNeededLength);
           }
@@ -163,6 +182,12 @@ public class DecodeTask {
         }
 
         if (packet == null) {
+          if (pending != null) {
+            if (byteBuffer.position() != limit) throw new IllegalStateException("Partial packet left unread bytes");
+            consumed = Math.addExact(consumed, readableLength);
+            channelContext.setPacketNeededLength(null);
+            return;
+          }
           // 数据不够，解不了码
           retain(byteBuffer, initPosition, limit);
           ChannelStat channelStat = channelContext.stat;
@@ -204,7 +229,9 @@ public class DecodeTask {
           channelContext.stat.latestTimeOfReceivedPacket = SystemTimer.currTime;
           channelContext.stat.decodeFailCount = 0;
 
-          int packetSize = byteBuffer.position() - initPosition;
+          int packetSize = Math.addExact(consumed, byteBuffer.position() - initPosition);
+          pending = null;
+          consumed = 0;
           packet.setByteCount(packetSize);
 
           if (tioConfig.statOn) {
@@ -282,6 +309,8 @@ public class DecodeTask {
         }
 
         lastByteBuffer = null;
+        pending = null;
+        consumed = 0;
         channelContext.setPacketNeededLength(null);
 
         if (e instanceof AioDecodeException || e instanceof TioDecodeException) {
