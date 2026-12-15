@@ -3,6 +3,7 @@ package nexus.io.tio.http.common.sse;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 /** Reads raw SSE frames without decoding fields, comments or UTF-8. */
@@ -58,6 +59,33 @@ public final class SseFrameReader implements Closeable {
       end += count;
     }
     return null;
+  }
+
+  /** Joins the data fields of one raw frame. No data field returns null; an empty field returns "". */
+  public static String data(byte[] frame) {
+    String first = null;
+    StringBuilder lines = null;
+    for (int start = 0; start < frame.length;) {
+      int end = start;
+      while (end < frame.length && frame[end] != '\n') end++;
+      int next = end + 1;
+      if (end > start && frame[end - 1] == '\r') end--;
+      if (end == start) break;
+      if (end - start >= 4 && frame[start] == 'd' && frame[start + 1] == 'a' && frame[start + 2] == 't'
+          && frame[start + 3] == 'a' && (end == start + 4 || frame[start + 4] == ':')) {
+        int value = Math.min(start + 5, end);
+        if (value < end && frame[value] == ' ') value++;
+        String part = new String(frame, value, end - value, StandardCharsets.UTF_8);
+        if (first == null) {
+          first = part;
+        } else {
+          if (lines == null) lines = new StringBuilder(first);
+          lines.append('\n').append(part);
+        }
+      }
+      start = next;
+    }
+    return lines == null ? first : lines.toString();
   }
 
   @Override

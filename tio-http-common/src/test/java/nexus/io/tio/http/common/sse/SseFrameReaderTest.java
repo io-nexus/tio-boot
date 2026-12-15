@@ -8,6 +8,16 @@ import java.util.Arrays;
 import org.junit.Test;
 
 public class SseFrameReaderTest {
+  @Test public void extractsOnlyDataWithoutChangingWireOrInterpretingProtocolMarkers() {
+    String frame = ": ping\r\nevent: test\r\ndata:\r\ndata:  你好🙂\r\nid: 4\r\ndata:last\r\ndata\r\n\r\n";
+    byte[] wire = frame.getBytes(UTF_8);
+    assertEquals("\n 你好🙂\nlast\n", SseFrameReader.data(wire));
+    assertArrayEquals(frame.getBytes(UTF_8), wire);
+    assertEquals("", SseFrameReader.data("data\n\n".getBytes(UTF_8)));
+    assertEquals("[DONE]", SseFrameReader.data("data: [DONE]".getBytes(UTF_8)));
+    assertNull(SseFrameReader.data(": data: x\ndatabase: y\nretry: 10\n\n".getBytes(UTF_8)));
+  }
+
   @Test public void returnsEachBufferedFrameWithoutWaitingForAnotherRead() throws Exception {
     ByteArrayInputStream source = new ByteArrayInputStream(": ping\r\n\r\ndata: one\n\n".getBytes(UTF_8)) {
       @Override public int read() { throw new AssertionError("Expected a bulk read"); }
