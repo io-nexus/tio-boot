@@ -15,7 +15,7 @@ public class WebSocketSessionContext {
   /**
    * 是否已经握过手
    */
-  private boolean isHandshaked = false;
+  private volatile boolean isHandshaked = false;
   private boolean perMessageDeflate;
 
   public boolean isPerMessageDeflate() {

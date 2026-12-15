@@ -15,6 +15,36 @@ import nexus.io.tio.websocket.common.*;
 import nexus.io.tio.websocket.server.handler.IWebSocketHandler;
 
 public class PooledWebSocketConnectionTest {
+  @Test public void publishesUpgradeBeforeSending101ButNotOnRejection() throws Exception {
+    WebsocketServerConfig ws = new WebsocketServerConfig(0, false);
+    ws.setPerMessageDeflate(false);
+    for (int status : new int[]{101, 403}) {
+      ServerTioConfig config = new ServerTioConfig("upgrade-order");
+      ServerChannelContext context = new ServerChannelContext(config);
+      context.isVirtual = false;
+      context.isClosed = false;
+      WebSocketSessionContext session = new WebSocketSessionContext();
+      session.setHandshakeResponse(new HttpResponse());
+      context.set(session);
+      StringBuilder steps = new StringBuilder();
+      config.packetConverter = (packet, channel) -> {
+        // A peer can send its first frame before Tio.send returns.
+        assertEquals(status == 101, session.isHandshaked());
+        steps.append("send");
+        return null;
+      };
+      IWebSocketHandler handler = new Echo() {
+        public HttpResponse handshake(HttpRequest r,HttpResponse p,ChannelContext x) { p.setStatus(status); return p; }
+        public void onAfterHandshaked(HttpRequest r,HttpResponse p,ChannelContext x) { steps.append("/opened"); }
+      };
+      WebSocketRequest upgrade = new WebSocketRequest();
+      upgrade.setHandShake(true);
+      new WebsocketServerAioHandler(ws, handler).handler(upgrade, context);
+      assertEquals(status == 101 ? "send/opened" : "send", steps.toString());
+      assertEquals(status == 101, session.isHandshaked());
+    }
+  }
+
   @Test public void negotiatesOnlyCompatibleOffersAndCanBeDisabled() throws Exception {
     WebsocketServerConfig ws = new WebsocketServerConfig(0, false);
     assertTrue(ws.isPerMessageDeflate());
@@ -189,17 +219,18 @@ public class PooledWebSocketConnectionTest {
     exchange(ws, null, false, exchange);
   }
 
+  private static class Echo implements IWebSocketHandler {
+    public HttpResponse handshake(HttpRequest r,HttpResponse p,ChannelContext x) { return p; }
+    public void onAfterHandshaked(HttpRequest r,HttpResponse p,ChannelContext x) {}
+    public Object onBytes(WebSocketRequest r,byte[] b,ChannelContext x) { return b; }
+    public Object onText(WebSocketRequest r,String s,ChannelContext x) { return s; }
+    public Object onClose(WebSocketRequest r,byte[] b,ChannelContext x) { return null; }
+  }
+
   private void exchange(WebsocketServerConfig ws, String offer, boolean negotiated, Exchange exchange) throws Exception {
-    IWebSocketHandler echo = new IWebSocketHandler() {
-      public HttpResponse handshake(HttpRequest r,HttpResponse p,ChannelContext x) { return p; }
-      public void onAfterHandshaked(HttpRequest r,HttpResponse p,ChannelContext x) {}
-      public Object onBytes(WebSocketRequest r,byte[] b,ChannelContext x) { return b; }
-      public Object onText(WebSocketRequest r,String s,ChannelContext x) { return s; }
-      public Object onClose(WebSocketRequest r,byte[] b,ChannelContext x) { return null; }
-    };
     ServerTioConfig config = new ServerTioConfig("pooled-websocket-test");
     config.setWorkerThreads(1); config.heartbeatTimeout = 0;
-    config.setServerAioHandler(new WebsocketServerAioHandler(ws, echo));
+    config.setServerAioHandler(new WebsocketServerAioHandler(ws, new Echo()));
     config.setServerAioListener(new WebSocketServerAioListener());
     TioServer server = new TioServer(config); server.start("127.0.0.1", 0);
     try (Socket socket = new Socket()) {

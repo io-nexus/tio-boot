@@ -186,7 +186,8 @@ public class WebsocketServerAioHandler implements ServerAioHandler {
         Tio.remove(channelContext, "The business layer does not agree to handshake.");
         return;
       }
-      if (wsServerConfig.isPerMessageDeflate() && r.getStatus() == HttpResponseStatus.C101
+      boolean upgraded = r.getStatus() == HttpResponseStatus.C101;
+      if (upgraded && wsServerConfig.isPerMessageDeflate()
           && PerMessageDeflate.acceptsOffer(request.getHeaders().get(RequestHeaderKey.Sec_WebSocket_Extensions))) {
         r.addHeader(PerMessageDeflate.HEADER, PerMessageDeflate.PARAMETERS);
         wsSessionContext.setPerMessageDeflate(true);
@@ -195,15 +196,15 @@ public class WebsocketServerAioHandler implements ServerAioHandler {
 
       WebSocketResponse wsResponse = new WebSocketResponse();
       wsResponse.setHandShake(true);
-      if (wsResponse.isBlockSend()) {
-        Tio.bSend(channelContext, wsResponse);
-      } else {
-        Tio.send(channelContext, wsResponse);
+      // Publish the decoder and negotiated extension before a fast peer can reply to the 101.
+      wsSessionContext.setHandshaked(upgraded);
+      boolean sent = wsResponse.isBlockSend() ? Tio.bSend(channelContext, wsResponse) : Tio.send(channelContext, wsResponse);
+      if (!sent) {
+        wsSessionContext.setHandshaked(false);
+        Tio.remove(channelContext, "WebSocket handshake write failed");
+        return;
       }
-
-      wsSessionContext.setHandshaked(true);
-
-      wsMsgHandler.onAfterHandshaked(request, httpResponse, channelContext);
+      if (upgraded) wsMsgHandler.onAfterHandshaked(request, r, channelContext);
       return;
     }
 
