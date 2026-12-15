@@ -33,6 +33,11 @@ public class WebSocketClientEncoder {
     return WebSocketEncoder.encode(packet, true, channelContext, ByteBuffer::allocate);
   }
 
+  /** Mask a client frame for a stream transport without an AIO channel. */
+  public static ByteBuffer encode(WebSocketPacket packet, boolean compression) {
+    return WebSocketEncoder.encode(packet, true, compression, ByteBuffer::allocate);
+  }
+
   public static EncodedBuffer encodeBuffer(WebSocketPacket packet, TioConfig tioConfig, ChannelContext channelContext) {
     return EncodedBuffer.encodePooled(allocator -> {
       ByteBuffer buffer = WebSocketEncoder.encode(packet, true, channelContext, allocator);

@@ -10,7 +10,7 @@ import java.util.zip.Inflater;
 import nexus.io.tio.core.ChannelContext;
 import nexus.io.tio.core.exception.TioDecodeException;
 
-/** RFC 7692, with an independent 32 KiB window for each message. */
+/** RFC 7692. Encoders always use an independent 32 KiB window for each message. */
 public final class PerMessageDeflate {
   public static final String HEADER = "Sec-WebSocket-Extensions";
   public static final String PARAMETERS = "permessage-deflate; client_no_context_takeover; server_no_context_takeover";
@@ -28,7 +28,7 @@ public final class PerMessageDeflate {
   }
 
   public static boolean acceptsResponse(String header) {
-    return header != null && supported(header, true);
+    return header != null && supported(header, true) && header.contains("server_no_context_takeover");
   }
 
   private static boolean supported(String extension, boolean response) {
@@ -44,7 +44,7 @@ public final class PerMessageDeflate {
       if (!response && (parameter.equals("client_max_window_bits") || parameter.equals("client_max_window_bits=15"))) continue;
       return false;
     }
-    return !response || seen.contains("server_no_context_takeover");
+    return true;
   }
 
   public static boolean enabled(ChannelContext context) {
@@ -109,19 +109,51 @@ public final class PerMessageDeflate {
     }
   }
 
+  /** One reader per connection. Only the peer's compressed messages advance the dictionary. */
+  public static final class ClientDecoder implements AutoCloseable {
+    private final boolean takeover;
+    private final Inflater inflater;
+
+    public ClientDecoder(String response) throws TioDecodeException {
+      if (response == null || !supported(response, true)) throw new TioDecodeException("Unsupported WebSocket extension");
+      takeover = !response.contains("server_no_context_takeover");
+      inflater = new Inflater(true);
+    }
+
+    public byte[] decode(byte[] input, int max) throws TioDecodeException {
+      if (!takeover || inflater.finished()) inflater.reset();
+      return inflate(inflater, input, max, takeover);
+    }
+
+    @Override public void close() { inflater.end(); }
+  }
+
   static byte[] decompress(byte[] input, int max) throws TioDecodeException {
     Inflater inflater = new Inflater(true);
+    try {
+      return inflate(inflater, input, max, false);
+    } finally {
+      inflater.end();
+    }
+  }
+
+  private static byte[] inflate(Inflater inflater, byte[] input, int max, boolean takeover) throws TioDecodeException {
     try {
       Chunks out = new Chunks();
       inflater.setInput(input);
       boolean appended = false;
       while (!inflater.finished()) {
         if (inflater.needsInput()) {
-          if (appended) throw new TioDecodeException("Incomplete compressed WebSocket message");
-          inflater.setInput(END);
+          if (appended) {
+            if (takeover) break;
+            throw new TioDecodeException("Incomplete compressed WebSocket message");
+          }
+          // SYNC_FLUSH only: a final block would discard the dictionary for the next message.
+          inflater.setInput(END, 0, takeover ? 4 : END.length);
           appended = true;
         }
-        byte[] buffer = out.writable(max);
+        // Small streaming deltas need not allocate an 8 KiB block. Grow normally after the first block.
+        byte[] buffer = out.writable(out.size == 0 && input.length < 512 ? Math.min(512, max) : max);
         int n = inflater.inflate(buffer, out.used, buffer.length - out.used);
         if (n > max - out.size) throw new WebSocketServerDecoder.MessageTooLargeException(n, out.size, max);
         if (n == 0 && !inflater.needsInput() && !inflater.finished()) throw new TioDecodeException("Invalid DEFLATE block");
@@ -131,8 +163,6 @@ public final class PerMessageDeflate {
       return out.toArray();
     } catch (DataFormatException e) {
       throw new TioDecodeException("Invalid compressed WebSocket message");
-    } finally {
-      inflater.end();
     }
   }
 }

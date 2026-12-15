@@ -26,8 +26,6 @@ import nexus.io.tio.http.common.HttpMethod;
 import nexus.io.tio.http.common.HttpResponse;
 import nexus.io.tio.http.common.HttpResponseStatus;
 import nexus.io.tio.proxy.ProxyInfo;
-import nexus.io.tio.utils.base64.Base64Utils;
-import nexus.io.tio.utils.digest.Sha1Utils;
 import nexus.io.tio.utils.hutool.StrUtil;
 import nexus.io.tio.websocket.client.event.CloseEvent;
 import nexus.io.tio.websocket.client.event.ErrorEvent;
@@ -56,7 +54,6 @@ public class WebSocketImpl implements WebSocket {
   private Map<String, String> additionalHttpHeaders;
   private ClientChannelContext ctx;
   private Subject<Packet> publisher = PublishSubject.<Packet>create().toSerialized();
-  private String secWebsocketKey = null;
 
   // concurrent hash set
   private Set<Consumer<OpenEvent>> onOpenListenerSet = Collections.newSetFromMap(new ConcurrentHashMap<>());
@@ -371,7 +368,7 @@ public class WebSocketImpl implements WebSocket {
     session.setPerMessageDeflate(false);
     extensions = null;
 
-    String path = wsClient.uri.getPath();
+    String path = wsClient.uri.getRawPath();
     if (StrUtil.isBlank(path)) {
       path = "/";
     }
@@ -385,7 +382,8 @@ public class WebSocketImpl implements WebSocket {
     headers.put("Host", wsClient.uri.getHost() + ":" + port);
     headers.put("Upgrade", "websocket");
     headers.put("Connection", "Upgrade");
-    headers.put("Sec-WebSocket-Key", getSecWebsocketKey());
+    String key = WebSocketHandshake.newKey();
+    headers.put("Sec-WebSocket-Key", key);
     headers.put("Sec-WebSocket-Version", "13");
     boolean offer = wsClient.config.isPerMessageDeflate();
     headers.keySet().removeIf(PerMessageDeflate.HEADER::equalsIgnoreCase);
@@ -407,12 +405,12 @@ public class WebSocketImpl implements WebSocket {
             return;
           }
           HeaderValue connection = resp.getHeader(HeaderName.Connection);
-          if (connection == null || !connection.value.toLowerCase().equals("upgrade")) {
+          if (connection == null || !WebSocketHandshake.contains(connection.value, "upgrade")) {
             close(1002, "no connection or connection invalid");
             return;
           }
           HeaderValue secWebsocketAccept = resp.getHeader(HeaderName.Sec_WebSocket_Accept);
-          if (secWebsocketAccept == null || !verifySecWebsocketAccept(secWebsocketAccept.value)) {
+          if (secWebsocketAccept == null || !WebSocketHandshake.accept(key).equals(secWebsocketAccept.value)) {
             close(1002, "no Sec_WebSocket_Accept or Sec_WebSocket_Accept invalid");
             return;
           }
@@ -439,22 +437,6 @@ public class WebSocketImpl implements WebSocket {
     });
 
     Tio.send(ctx, httpRequest);
-  }
-
-  private String getSecWebsocketKey() {
-    if (secWebsocketKey == null) {
-      byte[] bytes = new byte[16];
-      for (int i = 0; i < 16; i++) {
-        bytes[i] = (byte) (Math.random() * 256);
-      }
-      secWebsocketKey = Base64Utils.encodeToString(bytes);
-    }
-    return secWebsocketKey;
-  }
-
-  private boolean verifySecWebsocketAccept(String secWebsocketAccept) {
-    byte[] digest = Sha1Utils.digest(secWebsocketKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
-    return Base64Utils.encodeToString(digest).equals(secWebsocketAccept);
   }
 
   private void bindInitStreamObserver() {

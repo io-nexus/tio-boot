@@ -34,7 +34,7 @@ public class PerMessageDeflateTest {
   }
 
   @Test public void exactLimitAllowsFlushButRejectsAnExtraByte() throws Exception {
-    for (int size : new int[]{8191, 8192, 8193, 65536}) {
+    for (int size : new int[]{511, 512, 513, 8191, 8192, 8193, 65536}) {
       byte[] body = new byte[size];
       PerMessageDeflate.Chunks out = PerMessageDeflate.compress(new byte[][]{body}, size);
       assertEquals(1, out.parts.size());

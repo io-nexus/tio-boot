@@ -31,20 +31,45 @@ public class WebSocketServerDecoder {
   static <P extends WebSocketPacket> P frame(ByteBuffer buf, ChannelContext context, int max, int previous, P packet) throws TioDecodeException {
     int available = buf.remaining();
     if (available < 2) return waitFor(context, 2);
+    int header = headerSize(buf.get(buf.position() + 1));
+    if (available < header) return waitFor(context, header);
+    readHeader(buf, PerMessageDeflate.enabled(context), max, previous, packet);
+    boolean masked = packet.isWsHasMask();
+    int length = (int) packet.getWsBodyLength();
+    int frameSize = header + (masked ? 4 : 0) + length;
+    if (available < frameSize) return waitFor(context, frameSize);
+    byte[] mask = masked ? ByteBufferUtils.readBytes(buf, 4) : null;
+    byte[] body = ByteBufferUtils.readBytes(buf, length);
+    if (masked) {
+      for (int i = 0; i < body.length; i++) body[i] ^= mask[i % 4];
+    }
+    packet.setWsMask(mask);
+    packet.setBody(body);
+    return packet;
+  }
+
+  static int headerSize(byte second) {
+    int length = second & 127;
+    return length == 127 ? 10 : length == 126 ? 4 : 2;
+  }
+
+  static void readHeader(ByteBuffer buf, boolean compression, int max, int previous, WebSocketPacket packet) throws TioDecodeException {
     byte first = buf.get();
     Opcode opcode = Opcode.valueOf((byte) (first & 15));
     boolean fin = (first & 0x80) != 0;
     boolean control = (first & 8) != 0;
-    if ((first & 0x30) != 0 || ((first & 0x40) != 0 && (control || opcode == Opcode.NOT_FIN || !PerMessageDeflate.enabled(context)))) {
+    if ((first & 0x30) != 0 || ((first & 0x40) != 0 && (control || opcode == Opcode.NOT_FIN || !compression))) {
       throw new TioDecodeException("Invalid WebSocket reserved bits");
     }
     byte second = buf.get();
     boolean masked = (second & 0x80) != 0;
     long length = second & 127;
-    int header = length == 127 ? 10 : length == 126 ? 4 : 2;
-    if (available < header) return waitFor(context, header);
+    int header = headerSize(second);
     if (length == 126) length = ByteBufferUtils.readUB2WithBigEdian(buf);
     else if (length == 127) length = buf.getLong();
+    if (header == 4 && length < 126 || header == 10 && length >= 0 && length <= 65535) {
+      throw new TioDecodeException("Non-minimal WebSocket frame length");
+    }
     if (masked) header += 4;
 
     // Control frames can interrupt a fragmented message without consuming its budget.
@@ -55,21 +80,10 @@ public class WebSocketServerDecoder {
     if (opcode == null || (control && (!fin || length > 125))) {
       throw new TioDecodeException("Invalid WebSocket frame");
     }
-    int frameSize = header + (int) length;
-    if (available < frameSize) return waitFor(context, frameSize);
-
-    byte[] mask = masked ? ByteBufferUtils.readBytes(buf, 4) : null;
-    byte[] body = ByteBufferUtils.readBytes(buf, (int) length);
-    if (masked) {
-      for (int i = 0; i < body.length; i++) body[i] ^= mask[i % 4];
-    }
     packet.setWsEof(fin);
     packet.setWsHasMask(masked);
-    packet.setWsMask(mask);
     packet.setWsOpcode(opcode);
     packet.setWsBodyLength(length);
-    packet.setBody(body);
-    return packet;
   }
 
   private static <P extends WebSocketPacket> P waitFor(ChannelContext context, int bytes) {
