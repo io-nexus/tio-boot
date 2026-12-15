@@ -20,6 +20,10 @@ Tio-Boot is a new generation Java web development framework that is faster, smal
 
 `server.websocket.max-message-size` caps both a single frame and the reassembled message in bytes (default `524288`, valid range `1`–`2147483633`). For example, set `server.websocket.max-message-size=33554432` for 32 MiB. Standalone servers can call `WebsocketServerConfig.setMaxMessageSize(int)`. The server closes oversized messages with code 1009 and answers PING with PONG, including between fragments.
 
+### WebSocket compression (2.1.9)
+
+Servers and clients negotiate RFC 7692 `permessage-deflate` during the handshake by default, using an independent 32 KiB window per message (`client_no_context_takeover`, `server_no_context_takeover`). Decompressed messages remain bounded by `server.websocket.max-message-size`. Disable it on the server with `server.websocket.permessage-deflate=false` or `WebsocketServerConfig.setPerMessageDeflate(boolean)`, and on the client with `WebsocketClientConfig.setPerMessageDeflate(boolean)`. Smaller compression windows are not supported and offers requesting them are rejected.
+
 ### Key Features
 
 1. **Based on Java AIO and T-IO:** Utilizes Java asynchronous I/O and T-IO for high efficiency.

@@ -19,6 +19,10 @@ Tio-Boot 是新一代 Java Web 开发框架：更快、更小、更简单！它�
 
 `server.websocket.max-message-size` 同时限制单帧和分片合并后的消息大小，单位为字节，默认 `524288`，取值范围 `1`–`2147483633`。例如 `server.websocket.max-message-size=33554432` 表示 32 MiB。独立服务器可调用 `WebsocketServerConfig.setMaxMessageSize(int)`。消息超限时服务器以 1009 关闭连接，分片之间的 PING 也会收到 PONG。
 
+### WebSocket 压缩（2.1.9）
+
+服务器与客户端默认在握手时协商 RFC 7692 `permessage-deflate`，使用每条消息独立的 32 KiB 窗口（`client_no_context_takeover`、`server_no_context_takeover`），收到的压缩消息在解压时仍受 `server.websocket.max-message-size` 限制。服务器可通过 `server.websocket.permessage-deflate=false` 或 `WebsocketServerConfig.setPerMessageDeflate(boolean)` 关闭；客户端可通过 `WebsocketClientConfig.setPerMessageDeflate(boolean)` 关闭。不支持更小的压缩窗口，此类扩展提议会被拒绝。
+
 ### 主要特点
 
 1. **基于 Java AIO 和 T-IO:** 利用 Java 异步 I/O 和 T-IO 提供高效性能。
