@@ -261,6 +261,9 @@ public class HttpResponseDecoder {
           value = readString(buffer, lastPosition, len);
           lastPosition = buffer.position();
 
+          if ("sec-websocket-extensions".equalsIgnoreCase(name) && headers.containsKey("sec-websocket-extensions")) {
+            throw new TioDecodeException("Duplicate Sec-WebSocket-Extensions response");
+          }
           headers.put(name.toLowerCase(), StrUtil.trimEnd(value));
           needIteration = true;
           break;

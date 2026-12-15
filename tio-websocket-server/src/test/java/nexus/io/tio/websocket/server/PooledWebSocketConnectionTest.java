@@ -15,6 +15,79 @@ import nexus.io.tio.websocket.common.*;
 import nexus.io.tio.websocket.server.handler.IWebSocketHandler;
 
 public class PooledWebSocketConnectionTest {
+  @Test public void negotiatesOnlyCompatibleOffersAndCanBeDisabled() throws Exception {
+    WebsocketServerConfig ws = new WebsocketServerConfig(0, false);
+    assertTrue(ws.isPerMessageDeflate());
+    assertFalse(PerMessageDeflate.acceptsOffer("permessage-deflate; server_max_window_bits=10"));
+    assertFalse(PerMessageDeflate.acceptsOffer("permessage-deflate; client_max_window_bits; client_max_window_bits"));
+    assertFalse(PerMessageDeflate.acceptsResponse("permessage-deflate"));
+    assertFalse(PerMessageDeflate.acceptsResponse(PerMessageDeflate.PARAMETERS + ", unknown"));
+    assertTrue(PerMessageDeflate.acceptsResponse(PerMessageDeflate.PARAMETERS));
+    ws.setPerMessageDeflate(false);
+    exchange(ws, "permessage-deflate", false, (input, output) -> {
+      byte[] body = new byte[2048];
+      send(output, Opcode.BINARY, true, body);
+      assertArrayEquals(body, receive(input, Opcode.BINARY));
+    });
+  }
+
+  @Test public void joinsCompressedFragmentsAcrossPingAndBoundsInflatedSize() throws Exception {
+    WebsocketServerConfig ws = new WebsocketServerConfig(0, false);
+    ws.setMaxMessageSize(1024);
+    exchange(ws, "permessage-deflate; client_max_window_bits", true, (input, output) -> {
+      // RFC 7692 section 7.2.3.1: Hello (raw DEFLATE, no flush tail on the wire).
+      output.write(new byte[]{0x41, (byte) 0x83, 0, 0, 0, 0, (byte) 0xf2, 0x48, (byte) 0xcd});
+      send(output, Opcode.PING, true, new byte[]{42});
+      send(output, Opcode.NOT_FIN, true, new byte[]{(byte) 0xc9, (byte) 0xc9, 7, 0});
+      assertArrayEquals(new byte[]{42}, receive(input, Opcode.PONG));
+      assertEquals("Hello", new String(receive(input, Opcode.TEXT), StandardCharsets.UTF_8));
+      ServerChannelContext context = compressedContext();
+      try (EncodedBuffer encoded = WebSocketClientEncoder.encodeBuffer(WebSocketRequest.fromBytes(new byte[1025]), null, context)) {
+        ByteBuffer bytes = encoded.buffer();
+        assertEquals(0xc2, bytes.get(0) & 255);
+        byte[] wire = new byte[bytes.remaining()]; bytes.get(wire); output.write(wire); output.flush();
+      }
+      assertClose(input);
+    });
+  }
+
+  private static ServerChannelContext compressedContext() {
+    ServerChannelContext context = new ServerChannelContext(new ServerTioConfig("compressed"));
+    WebSocketSessionContext session = new WebSocketSessionContext();
+    session.setPerMessageDeflate(true);
+    context.set(session);
+    return context;
+  }
+
+  @Test public void pooledAndHeapCompressionIsPerConnectionAndNeverMutatesBroadcast() throws Exception {
+    ServerChannelContext context = compressedContext();
+    byte[] original = new byte[65536];
+    WebSocketResponse response = WebSocketResponse.fromBytes(original);
+    try (EncodedBuffer encoded = WebSocketServerEncoder.encodeBuffer(response, null, context)) {
+      ByteBuffer bytes = encoded.buffer();
+      assertEquals(0xc2, bytes.get(0) & 255);
+      assertTrue(bytes.remaining() < 1024);
+      ByteBuffer heap = WebSocketServerEncoder.encode(response, null, context); heap.flip();
+      assertEquals(heap, bytes);
+      WebSocketResponse decoded = WebSocketMessageDecoder.decode(bytes, context, original.length, new WebSocketResponse());
+      assertArrayEquals(original, decoded.getBody());
+      assertEquals(original.length, decoded.getWsBodyLength());
+    }
+    assertSame(original, response.getBody());
+    assertEquals(0x82, WebSocketServerEncoder.encode(response, null, null).get(0) & 255);
+  }
+
+  @Test public void rejectsInvalidReservedBitsAndCorruptDeflate() throws Exception {
+    ServerChannelContext context = compressedContext();
+    for (int flags : new int[]{0xc9, 0xc0, 0xa1, 0x91, 0xc1}) {
+      ByteBuffer bad = ByteBuffer.wrap(new byte[]{(byte) flags, 1, -1});
+      assertThrows(nexus.io.tio.core.exception.TioDecodeException.class,
+          () -> WebSocketMessageDecoder.decode(bad, context, 4096, new WebSocketResponse()));
+    }
+    assertThrows(nexus.io.tio.core.exception.TioDecodeException.class,
+        () -> WebSocketClientDecoder.decode(ByteBuffer.wrap(new byte[]{(byte) 0xc1, 0}), null));
+  }
+
   @Test public void handshakeAndMultipleFramesReuseOneConnection() throws Exception {
     exchange(new WebsocketServerConfig(0, false), (input, output) -> {
       for (int size : new int[]{5, 126, 65536, 7, 524288}) {
@@ -113,6 +186,10 @@ public class PooledWebSocketConnectionTest {
   }
 
   private void exchange(WebsocketServerConfig ws, Exchange exchange) throws Exception {
+    exchange(ws, null, false, exchange);
+  }
+
+  private void exchange(WebsocketServerConfig ws, String offer, boolean negotiated, Exchange exchange) throws Exception {
     IWebSocketHandler echo = new IWebSocketHandler() {
       public HttpResponse handshake(HttpRequest r,HttpResponse p,ChannelContext x) { return p; }
       public void onAfterHandshaked(HttpRequest r,HttpResponse p,ChannelContext x) {}
@@ -129,9 +206,17 @@ public class PooledWebSocketConnectionTest {
       socket.connect(server.getServerSocketChannel().getLocalAddress()); socket.setSoTimeout(5000);
       OutputStream output = socket.getOutputStream(); DataInputStream input = new DataInputStream(socket.getInputStream());
       output.write(("GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+          + (offer == null ? "" : "Sec-WebSocket-Extensions: " + offer + "\r\n")
           + "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
       output.flush(); assertTrue(line(input).contains(" 101 "));
-      while (!line(input).isEmpty()) {}
+      boolean accepted = false;
+      for (String header; !(header = line(input)).isEmpty();) {
+        if (header.toLowerCase().startsWith("sec-websocket-extensions:")) {
+          assertEquals(PerMessageDeflate.PARAMETERS, header.substring(header.indexOf(':') + 1).trim());
+          accepted = true;
+        }
+      }
+      assertEquals(negotiated, accepted);
       exchange.run(input, output);
     } finally { server.stop(); }
   }

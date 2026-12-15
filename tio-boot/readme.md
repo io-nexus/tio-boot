@@ -2,7 +2,7 @@
 [English](readme.md) | [中文](readme_cn.md)
 ## Repository
 [gitee](https://gitee.com/ppnt/tio-boot) |
-[github](https://github.com/litongjava/tio-boot)
+[github](https://github.com/io-nexus/tio-boot)
 
 ## Document
 [Document](https://tio-boot.com/) | [Document China](https://tio-boot.cn) | [Other](https://tio-boot.zeabur.app/)  

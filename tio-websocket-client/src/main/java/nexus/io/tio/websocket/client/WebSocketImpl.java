@@ -39,6 +39,7 @@ import nexus.io.tio.websocket.client.kit.ObjKit;
 import nexus.io.tio.websocket.client.kit.TioKit;
 import nexus.io.tio.websocket.client.kit.WsPortUtils;
 import nexus.io.tio.websocket.common.Opcode;
+import nexus.io.tio.websocket.common.PerMessageDeflate;
 import nexus.io.tio.websocket.common.WebSocketPacket;
 import nexus.io.tio.websocket.common.WebSocketRequest;
 import nexus.io.tio.websocket.common.WebSocketSessionContext;
@@ -49,6 +50,7 @@ public class WebSocketImpl implements WebSocket {
   private static final int maxBodyBytesLength = (int) (1024 * 1024 * 0.25); // 0.25 MB
 
   private volatile int readyState = WebSocket.CONNECTING;
+  private volatile String extensions;
   private String[] protocols = new String[] {};
   private WebsocketClient wsClient;
   private Map<String, String> additionalHttpHeaders;
@@ -133,7 +135,7 @@ public class WebSocketImpl implements WebSocket {
 
   @Override
   public String getExtensions() {
-    return null;
+    return extensions;
   }
 
   @Override
@@ -252,6 +254,7 @@ public class WebSocketImpl implements WebSocket {
       readyState = WebSocket.CLOSING;
       WebSocketPacket close = new WebSocketPacket();
       close.setWsOpcode(Opcode.CLOSE);
+      close.setWsEof(true);
       if (StrUtil.isBlank(reason))
         reason = "";
       try {
@@ -321,7 +324,7 @@ public class WebSocketImpl implements WebSocket {
     if (bodyBuf == null || wsBodyLength == 0) {
       Tio.send(ctx, packet);
     } else {
-      if (wsBodyLength <= maxBodyBytesLength) {
+      if (wsBodyLength <= maxBodyBytesLength || PerMessageDeflate.enabled(ctx)) {
         packet.setBody(bodyBuf.array());
         packet.setBodys(null);
         Tio.send(ctx, packet);
@@ -365,6 +368,8 @@ public class WebSocketImpl implements WebSocket {
     WebSocketSessionContext session = (WebSocketSessionContext) ctx.get();
 
     session.setHandshaked(false);
+    session.setPerMessageDeflate(false);
+    extensions = null;
 
     String path = wsClient.uri.getPath();
     if (StrUtil.isBlank(path)) {
@@ -382,6 +387,9 @@ public class WebSocketImpl implements WebSocket {
     headers.put("Connection", "Upgrade");
     headers.put("Sec-WebSocket-Key", getSecWebsocketKey());
     headers.put("Sec-WebSocket-Version", "13");
+    boolean offer = wsClient.config.isPerMessageDeflate();
+    headers.keySet().removeIf(PerMessageDeflate.HEADER::equalsIgnoreCase);
+    if (offer) headers.put(PerMessageDeflate.HEADER, PerMessageDeflate.PARAMETERS);
     httpRequest.setHeaders(headers);
 
     session.setHandshakeRequest(httpRequest);
@@ -408,7 +416,15 @@ public class WebSocketImpl implements WebSocket {
             close(1002, "no Sec_WebSocket_Accept or Sec_WebSocket_Accept invalid");
             return;
           }
-          // TODO: Sec-WebSocket-Extensions, Sec-WebSocket-Protocol
+          HeaderValue extension = resp.getHeader(HeaderName.from("sec-websocket-extensions"));
+          if (extension != null) {
+            if (!offer || !PerMessageDeflate.acceptsResponse(extension.value)) {
+              close(1002, "Unsupported WebSocket extension");
+              return;
+            }
+            extensions = extension.value;
+            session.setPerMessageDeflate(true);
+          }
           readyState = WebSocket.OPEN;
           session.setHandshaked(true);
           onOpen();
@@ -478,6 +494,7 @@ public class WebSocketImpl implements WebSocket {
     getWsPacketStream().filter(p -> p.getWsOpcode().equals(Opcode.PING)).subscribe(packet -> {
       WebSocketPacket pong = new WebSocketPacket();
       pong.setWsOpcode(Opcode.PONG);
+      pong.setBody(packet.getBody());
       pong.setWsEof(true);
       Tio.send(ctx, pong);
     });

@@ -10,6 +10,16 @@ import nexus.io.tio.websocket.client.event.MessageEvent;
 import nexus.io.tio.websocket.client.event.OpenEvent;
 
 public class WebsocketClientConfig {
+  private boolean perMessageDeflate = true;
+
+  public boolean isPerMessageDeflate() {
+    return perMessageDeflate;
+  }
+
+  public void setPerMessageDeflate(boolean enabled) {
+    perMessageDeflate = enabled;
+  }
+
   private String charset = "UTF-8";
   private Consumer<CloseEvent> onClose;
   private Consumer<ErrorEvent> onError;

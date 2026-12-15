@@ -2,7 +2,7 @@
 [English](readme.md) | [中文](readme_cn.md)
 ## 开源地址
 [gitee](https://gitee.com/ppnt/tio-boot) | 
-[github](https://github.com/litongjava/tio-boot)
+[github](https://github.com/io-nexus/tio-boot)
 
 ## 官网文档
 [官网文档](https://tio-boot.com/) | [中文官网](https://tio-boot.cn) | [备用地址](https://tio-boot.zeabur.app/)  

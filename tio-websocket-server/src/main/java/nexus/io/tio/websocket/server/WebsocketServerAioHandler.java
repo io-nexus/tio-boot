@@ -1,6 +1,5 @@
 package nexus.io.tio.websocket.server;
 
-import java.io.ByteArrayOutputStream;
 import java.io.UnsupportedEncodingException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -29,6 +28,8 @@ import nexus.io.tio.utils.base64.Base64Utils;
 import nexus.io.tio.utils.digest.Sha1Utils;
 import nexus.io.tio.utils.hutool.StrUtil;
 import nexus.io.tio.websocket.common.Opcode;
+import nexus.io.tio.websocket.common.PerMessageDeflate;
+import nexus.io.tio.websocket.common.WebSocketMessageDecoder;
 import nexus.io.tio.websocket.common.WebSocketRequest;
 import nexus.io.tio.websocket.common.WebSocketResponse;
 import nexus.io.tio.websocket.common.WebSocketServerDecoder;
@@ -38,15 +39,6 @@ import nexus.io.tio.websocket.server.handler.IWebSocketHandler;
 
 public class WebsocketServerAioHandler implements ServerAioHandler {
   private static Logger log = LoggerFactory.getLogger(WebsocketServerAioHandler.class);
-  private static final String NOT_FINAL_WEBSOCKET_PACKET_PARTS = "TIO_N_F_W_P_P";
-
-  private static class Fragments extends ByteArrayOutputStream {
-    final Opcode opcode;
-
-    Fragments(Opcode opcode) {
-      this.opcode = opcode;
-    }
-  }
 
   /**
    * SEC_WEBSOCKET_KEY后缀
@@ -95,14 +87,12 @@ public class WebsocketServerAioHandler implements ServerAioHandler {
       return wsRequestPacket;
     }
 
-    Fragments parts = (Fragments) channelContext.getAttribute(NOT_FINAL_WEBSOCKET_PACKET_PARTS);
     WebSocketRequest packet;
     try {
-      packet = WebSocketServerDecoder.decode(buffer, channelContext, wsServerConfig.getMaxMessageSize(), parts == null ? 0 : parts.size());
+      packet = WebSocketMessageDecoder.decode(buffer, channelContext, wsServerConfig.getMaxMessageSize(), new WebSocketRequest());
     } catch (WebSocketServerDecoder.MessageTooLargeException e) {
       // Stop decoding immediately, but let the asynchronous write finish before closing TCP.
       if (channelContext.decodeTask != null) channelContext.decodeTask.close();
-      channelContext.setAttribute(NOT_FINAL_WEBSOCKET_PACKET_PARTS, null);
       log.warn("{} {}; closing with 1009", channelContext, e.getMessage());
       byte[] reason = "Message too large".getBytes(StandardCharsets.UTF_8);
       WebSocketResponse close = WebSocketResponse.fromBytes(ByteBuffer.allocate(2 + reason.length).putShort((short) 1009).put(reason).array());
@@ -111,23 +101,7 @@ public class WebsocketServerAioHandler implements ServerAioHandler {
       if (!Tio.send(channelContext, close)) Tio.remove(channelContext, "WebSocket close write failed");
       return null;
     }
-    if (packet == null || packet.getWsOpcode().getCode() >= 8) return packet;
-    if ((packet.getWsOpcode() == Opcode.NOT_FIN) != (parts != null)) {
-      throw new TioDecodeException("Invalid WebSocket continuation");
-    }
-    if (!packet.isWsEof() || parts != null) {
-      if (parts == null) {
-        parts = new Fragments(packet.getWsOpcode());
-        channelContext.setAttribute(NOT_FINAL_WEBSOCKET_PACKET_PARTS, parts);
-      }
-      parts.write(packet.getBody(), 0, packet.getBody().length);
-      if (!packet.isWsEof()) return packet;
-      channelContext.setAttribute(NOT_FINAL_WEBSOCKET_PACKET_PARTS, null);
-      packet.setWsOpcode(parts.opcode);
-      packet.setBody(parts.toByteArray());
-      packet.setWsBodyLength(parts.size());
-    }
-    if (packet.getWsOpcode() == Opcode.TEXT) {
+    if (packet != null && packet.isWsEof() && packet.getWsOpcode() == Opcode.TEXT) {
       packet.setWsBodyText(new String(packet.getBody(), StandardCharsets.UTF_8));
     }
     return packet;
@@ -211,6 +185,11 @@ public class WebsocketServerAioHandler implements ServerAioHandler {
       if (r == null) {
         Tio.remove(channelContext, "The business layer does not agree to handshake.");
         return;
+      }
+      if (wsServerConfig.isPerMessageDeflate() && r.getStatus() == HttpResponseStatus.C101
+          && PerMessageDeflate.acceptsOffer(request.getHeaders().get(RequestHeaderKey.Sec_WebSocket_Extensions))) {
+        r.addHeader(PerMessageDeflate.HEADER, PerMessageDeflate.PARAMETERS);
+        wsSessionContext.setPerMessageDeflate(true);
       }
       wsSessionContext.setHandshakeResponse(r);
 

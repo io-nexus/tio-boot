@@ -3,8 +3,6 @@ package nexus.io.tio.websocket.client;
 import java.io.UnsupportedEncodingException;
 import java.nio.ByteBuffer;
 import nexus.io.tio.core.pool.EncodedBuffer;
-import java.util.ArrayList;
-import java.util.List;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,7 +18,7 @@ import nexus.io.tio.http.common.HttpResponse;
 import nexus.io.tio.websocket.client.httpclient.HttpRequestEncoder;
 import nexus.io.tio.websocket.client.httpclient.HttpResponseDecoder;
 import nexus.io.tio.websocket.common.Opcode;
-import nexus.io.tio.websocket.common.WebSocketClientDecoder;
+import nexus.io.tio.websocket.common.WebSocketMessageDecoder;
 import nexus.io.tio.websocket.common.WebSocketClientEncoder;
 import nexus.io.tio.websocket.common.WebSocketPacket;
 import nexus.io.tio.websocket.common.WebSocketResponse;
@@ -28,8 +26,6 @@ import nexus.io.tio.websocket.common.WebSocketSessionContext;
 
 public class WebscoketClientAioHander implements ClientAioHandler {
   private static final Logger log = LoggerFactory.getLogger(WebscoketClientAioHander.class);
-
-  private static final String NOT_FINAL_WEBSOCKET_PACKET_PARTS = "TIO_N_F_W_P_P";
 
   @Override
   public Packet heartbeatPacket(ChannelContext ctx) {
@@ -45,49 +41,13 @@ public class WebscoketClientAioHander implements ClientAioHandler {
       session.setHandshakeResponse(response);
       return response;
     }
-    WebSocketResponse packet = WebSocketClientDecoder.decode(buffer, ctx);
-    if (packet != null) {
-      if (!packet.isWsEof()) { // 数据包尚未完成
-        @SuppressWarnings("unchecked")
-        List<WebSocketResponse> parts = (List<WebSocketResponse>) ctx.getAttribute(NOT_FINAL_WEBSOCKET_PACKET_PARTS);
-        if (parts == null) {
-          parts = new ArrayList<>();
-          ctx.setAttribute(NOT_FINAL_WEBSOCKET_PACKET_PARTS, parts);
-        }
-        parts.add(packet);
-      } else {
-        @SuppressWarnings("unchecked")
-        List<WebSocketResponse> parts = (List<WebSocketResponse>) ctx.getAttribute(NOT_FINAL_WEBSOCKET_PACKET_PARTS);
-        if (parts != null) {
-          ctx.setAttribute(NOT_FINAL_WEBSOCKET_PACKET_PARTS, null);
-
-          parts.add(packet);
-          WebSocketResponse first = parts.get(0);
-          packet.setWsOpcode(first.getWsOpcode());
-
-          int allBodyLength = 0;
-          for (WebSocketResponse wsRequest : parts) {
-            allBodyLength += wsRequest.getBody().length;
-          }
-
-          byte[] allBody = new byte[allBodyLength];
-          Integer index = 0;
-          for (WebSocketResponse wsRequest : parts) {
-            System.arraycopy(wsRequest.getBody(), 0, allBody, index, wsRequest.getBody().length);
-            index += wsRequest.getBody().length;
-          }
-          packet.setBody(allBody);
-        }
-
-        HttpRequest handshakeRequest = session.getHandshakeRequest();
-        if (packet.getWsOpcode() != Opcode.BINARY) {
-          try {
-            String text = new String(packet.getBody(), handshakeRequest.getCharset());
-            packet.setWsBodyText(text);
-          } catch (UnsupportedEncodingException e) {
-            log.error(e.toString(), e);
-          }
-        }
+    int max = session.isPerMessageDeflate() ? WebSocketPacket.MAX_BODY_LENGTH : Integer.MAX_VALUE;
+    WebSocketResponse packet = WebSocketMessageDecoder.decode(buffer, ctx, max, new WebSocketResponse());
+    if (packet != null && packet.isWsEof() && packet.getWsOpcode() == Opcode.TEXT) {
+      try {
+        packet.setWsBodyText(new String(packet.getBody(), session.getHandshakeRequest().getCharset()));
+      } catch (UnsupportedEncodingException e) {
+        log.error(e.toString(), e);
       }
     }
     return packet;
