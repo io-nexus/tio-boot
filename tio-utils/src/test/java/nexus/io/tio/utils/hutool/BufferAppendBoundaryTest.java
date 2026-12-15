@@ -4,6 +4,30 @@ import static org.junit.Assert.*;
 import org.testng.annotations.Test;
 
 public class BufferAppendBoundaryTest {
+  @Test
+  public void comparesOnlyWrittenBytesAcrossDifferentChunkBoundaries() throws Exception {
+    FastByteArrayOutputStream a = new FastByteArrayOutputStream(3);
+    FastByteArrayOutputStream b = new FastByteArrayOutputStream(5);
+    assertTrue(a.contentEquals(b));
+    assertFalse(a.contentEquals(null));
+    byte[] bytes = "test中文🙂\0".getBytes("UTF-8");
+    for (byte value : bytes) a.write(value);
+    b.write(bytes, 0, 5);
+    b.write(bytes, 5, bytes.length - 5);
+    assertTrue(a.contentEquals(b));
+    assertTrue(b.contentEquals(a));
+    b.write(0);
+    assertFalse(a.contentEquals(b));
+    b.reset();
+    b.write(bytes, 0, bytes.length - 1);
+    b.write(42);
+    assertFalse(a.contentEquals(b));
+    b.reset();
+    b.write(bytes, 0, 4);
+    assertEquals("test", b.toString("UTF-8"));
+    assertArrayEquals(bytes, a.toByteArray());
+  }
+
   private static class BoundedBuffer extends FastByteBuffer {
     private int appends;
     BoundedBuffer() {

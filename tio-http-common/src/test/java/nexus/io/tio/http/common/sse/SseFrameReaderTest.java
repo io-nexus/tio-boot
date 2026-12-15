@@ -65,4 +65,26 @@ public class SseFrameReaderTest {
       catch (IOException expected) { assertTrue(expected.getMessage().contains("limit")); }
     }
   }
+
+  @Test public void handlesFullBlocksWithSplitDelimiterBufferedNextFrameAndExactEof() throws Exception {
+    byte[] large = new byte[8192 * 3 + 1];
+    Arrays.fill(large, (byte) 'x');
+    large[large.length - 2] = large[large.length - 1] = '\n';
+    byte[] small = "data: ok\n\n".getBytes(UTF_8);
+    byte[] tail = new byte[8192 * 2];
+    Arrays.fill(tail, (byte) 'y');
+    java.io.ByteArrayOutputStream wire = new java.io.ByteArrayOutputStream();
+    wire.write(small);
+    wire.write(large);
+    wire.write(small);
+    wire.write(tail);
+    try (SseFrameReader reader = new SseFrameReader(new ByteArrayInputStream(wire.toByteArray()), large.length)) {
+      assertArrayEquals(small, reader.nextFrame());
+      byte[] received = reader.nextFrame();
+      assertArrayEquals(small, reader.nextFrame());
+      assertArrayEquals(tail, reader.nextFrame());
+      assertNull(reader.nextFrame());
+      assertArrayEquals(large, received);
+    }
+  }
 }

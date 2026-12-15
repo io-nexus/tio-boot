@@ -2,6 +2,7 @@ package nexus.io.tio.utils.hutool;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.Charset;
 
 /**
@@ -39,6 +40,25 @@ public class FastByteArrayOutputStream extends OutputStream {
 
   public int size() {
     return buffer.size();
+  }
+
+  /** Compare the written bytes without flattening either stream. Chunk boundaries may differ. */
+  public boolean contentEquals(FastByteArrayOutputStream other) {
+    if (this == other) return true;
+    if (other == null || size() != other.size()) return false;
+    int left = 0, right = 0, a = 0, b = 0;
+    for (int remaining = size(); remaining > 0;) {
+      byte[] x = buffer.array(left);
+      byte[] y = other.buffer.array(right);
+      int count = Math.min(remaining, Math.min(x.length - a, y.length - b));
+      if (!ByteBuffer.wrap(x, a, count).equals(ByteBuffer.wrap(y, b, count))) return false;
+      remaining -= count;
+      a += count;
+      b += count;
+      if (a == x.length) { left++; a = 0; }
+      if (b == y.length) { right++; b = 0; }
+    }
+    return true;
   }
 
   /**
@@ -100,6 +120,7 @@ public class FastByteArrayOutputStream extends OutputStream {
    * @return 字符串
    */
   public String toString(Charset charset) {
+    if (buffer.index() == 0) return new String(buffer.array(0), 0, buffer.offset(), charset);
     return new String(toByteArray(), charset);
   }
 

@@ -4,6 +4,7 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 
 /** Reads raw SSE frames without decoding fields, comments or UTF-8. */
@@ -26,16 +27,14 @@ public final class SseFrameReader implements Closeable {
   public byte[] nextFrame() throws IOException {
     int cursor = start;
     boolean blank = true;
+    ArrayList<byte[]> blocks = null;
+    int prefix = 0;
     while (!closed && !eof) {
       while (cursor < end) {
         byte value = buffer[cursor++];
-        if (cursor - start > maximum) throw new IOException("SSE event exceeds the configured limit");
+        if (cursor - start > maximum - prefix) throw new IOException("SSE event exceeds the configured limit");
         if (value == '\n') {
-          if (blank) {
-            byte[] frame = Arrays.copyOfRange(buffer, start, cursor);
-            start = cursor;
-            return frame;
-          }
+          if (blank) return frame(blocks, cursor);
           blank = true;
         } else if (value != '\r') {
           blank = false;
@@ -48,17 +47,36 @@ public final class SseFrameReader implements Closeable {
         System.arraycopy(buffer, start, buffer, 0, end);
         start = 0;
       } else if (end == buffer.length) {
-        buffer = Arrays.copyOf(buffer, (int) Math.min(2L * end, (long) maximum + 1));
+        // Keep full blocks until this event ends, not a growing array for the rest of the connection.
+        if (blocks == null) blocks = new ArrayList<>();
+        blocks.add(buffer);
+        prefix += end;
+        buffer = new byte[BLOCK_SIZE];
+        end = 0;
       }
       cursor = end;
-      int count = source.read(buffer, end, Math.min(BLOCK_SIZE, buffer.length - end));
+      int count = source.read(buffer, end, buffer.length - end);
       if (count == -1) {
         eof = true;
-        return closed || end == 0 ? null : Arrays.copyOf(buffer, end);
+        return closed || (blocks == null && end == 0) ? null : frame(blocks, end);
       }
       end += count;
     }
     return null;
+  }
+
+  private byte[] frame(ArrayList<byte[]> blocks, int cursor) {
+    int from = start;
+    start = cursor;
+    if (blocks == null) return Arrays.copyOfRange(buffer, from, cursor);
+    byte[] result = new byte[blocks.size() * BLOCK_SIZE + cursor - from];
+    int offset = 0;
+    for (byte[] block : blocks) {
+      System.arraycopy(block, 0, result, offset, BLOCK_SIZE);
+      offset += BLOCK_SIZE;
+    }
+    System.arraycopy(buffer, from, result, offset, cursor - from);
+    return result;
   }
 
   /** Joins the data fields of one raw frame. No data field returns null; an empty field returns "". */
