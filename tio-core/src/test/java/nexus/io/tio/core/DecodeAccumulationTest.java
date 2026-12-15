@@ -63,6 +63,27 @@ public class DecodeAccumulationTest {
       assertNull(owned(c.decodeTask));
     }
   }
+  @Test public void knownLengthCapsGrowthWithoutReservingAnEntireFrameUpFront() throws Exception {
+    List<byte[]> received = new ArrayList<>(); ServerChannelContext c = context(received, true);
+    int prefix = 1024 * 1024, chunk = 8192;
+    c.setReadBufferSize(chunk);
+    byte[] body = new byte[prefix + 100];
+    new Random(8).nextBytes(body);
+    byte[] wire = frame(body);
+    for (int offset = 0; offset < prefix; offset += chunk) {
+      c.decodeTask.decode(c, ByteBuffer.wrap(wire, offset, chunk));
+      if (offset == chunk) assertEquals(2 * chunk, owned(c.decodeTask).buffer().capacity());
+    }
+    c.decodeTask.decode(c, ByteBuffer.wrap(wire, prefix, 1));
+    assertEquals(wire.length + chunk, owned(c.decodeTask).buffer().capacity());
+    ByteBuffer end = ByteBuffer.allocate(chunk).put(wire, prefix + 1, wire.length - prefix - 1);
+    end.put(frame(new byte[]{9})).flip();
+    c.decodeTask.decode(c, end);
+    assertEquals(2, received.size());
+    assertArrayEquals(body, received.get(0));
+    assertArrayEquals(new byte[]{9}, received.get(1));
+    assertNull(owned(c.decodeTask));
+  }
   @Test public void coalescedFramesAndPartialTrailingFrameArePreserved() throws Exception {
     List<byte[]> received = new ArrayList<>(); ServerChannelContext c = context(received, false);
     byte[] a = frame(new byte[]{1,2}), b = frame(new byte[]{3,4,5}), d = frame(new byte[]{6});

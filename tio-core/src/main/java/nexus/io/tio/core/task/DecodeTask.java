@@ -59,14 +59,17 @@ public class DecodeTask {
     if (owned != null) owned.clean();
   }
 
-  private ByteBuffer append(ByteBuffer input) {
+  private ByteBuffer append(ChannelContext context, ByteBuffer input) {
     int retained = lastByteBuffer.remaining();
     long required = (long) retained + input.remaining();
     if (required > Integer.MAX_VALUE) throw new IllegalArgumentException("Decode buffer overflow");
     ByteBuffer target = accumulation.buffer();
     if (required > target.capacity()) {
-      int capacity = (int) Math.min(Integer.MAX_VALUE, Math.max(required, (long) target.capacity() * 2));
-      VirtualBuffer replacement = BufferPoolUtils.allocateRequest(capacity);
+      long growth = Math.min(Integer.MAX_VALUE, (long) target.capacity() * 2);
+      // Cap geometric growth, leaving room for the next packet in the final read.
+      Integer needed = context.packetNeededLength;
+      if (needed != null) growth = Math.min(growth, (long) needed + context.getReadBufferSize());
+      VirtualBuffer replacement = BufferPoolUtils.allocateRequest((int) Math.max(required, growth));
       replacement.buffer().put(lastByteBuffer);
       accumulation.clean();
       accumulation = replacement;
@@ -129,7 +132,7 @@ public class DecodeTask {
       log.info("decode:{}", channelContext.getClientNode());
     }
     if (lastByteBuffer != null) {
-      byteBuffer = append(byteBuffer);
+      byteBuffer = append(channelContext, byteBuffer);
     }
     label_2: while (!closed) {
       int initPosition = byteBuffer.position();
