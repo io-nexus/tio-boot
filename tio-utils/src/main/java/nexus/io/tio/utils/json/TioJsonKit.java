@@ -645,15 +645,21 @@ public class TioJsonKit {
     }
   }
 
-  /**
-   * Escape quotes, \, /, \r, \n, \b, \f, \t and other control characters (U+0000
-   * through U+001F).
-   */
-  public static void escape(String s, StringBuilder sb) {
-    sb.append('\"');
+  private static final String HEX = "0123456789ABCDEF";
 
-    for (int i = 0, len = s.length(); i < len; i++) {
+  public static void escape(String s, StringBuilder sb) {
+    int len = s.length();
+    // Leave room for quotes and escapes when a large field outgrows the builder.
+    if (len >= 1024 && len > sb.capacity() - sb.length()) {
+      sb.ensureCapacity(sb.length() + len + (len >>> 4));
+    }
+    sb.append('\"');
+    int start = 0;
+    for (int i = 0; i < len; i++) {
       char ch = s.charAt(i);
+      if (ch >= ' ' && ch != '"' && ch != '\\' && (ch < 0x7f || ch > 0x9f) && (ch < 0x2000 || ch > 0x20ff)) continue;
+      if (start < i) sb.append(s, start, i);
+      start = i + 1;
       switch (ch) {
       case '"':
         sb.append("\\\"");
@@ -676,24 +682,12 @@ public class TioJsonKit {
       case '\t':
         sb.append("\\t");
         break;
-      // case '/':
-      // sb.append("\\/");
-      // break;
       default:
-        if ((ch >= '\u0000' && ch <= '\u001F') || (ch >= '\u007F' && ch <= '\u009F')
-            || (ch >= '\u2000' && ch <= '\u20FF')) {
-          String str = Integer.toHexString(ch);
-          sb.append("\\u");
-          for (int k = 0; k < 4 - str.length(); k++) {
-            sb.append('0');
-          }
-          sb.append(str.toUpperCase());
-        } else {
-          sb.append(ch);
-        }
+        sb.append("\\u").append(HEX.charAt(ch >>> 12)).append(HEX.charAt((ch >>> 8) & 15))
+            .append(HEX.charAt((ch >>> 4) & 15)).append(HEX.charAt(ch & 15));
       }
     }
-
+    if (start < len) sb.append(s, start, len);
     sb.append('\"');
   }
 

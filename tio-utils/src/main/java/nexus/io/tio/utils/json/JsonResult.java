@@ -58,8 +58,8 @@ public class JsonResult {
     inUse = false;
 
     // 释放空间占用过大的缓存
-    if (sb.length() > TioJsonKit.maxBufferSize) {
-      sb = new StringBuilder(Math.max(1024, TioJsonKit.maxBufferSize / 2));
+    if (sb.capacity() > TioJsonKit.maxBufferSize) {
+      sb = new StringBuilder();
     } else {
       sb.setLength(0);
     }
