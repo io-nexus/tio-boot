@@ -1,7 +1,6 @@
 package nexus.io.tio.websocket.common;
 
-import java.io.ByteArrayOutputStream;
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.zip.DataFormatException;
@@ -53,14 +52,58 @@ public final class PerMessageDeflate {
     return session instanceof WebSocketSessionContext && ((WebSocketSessionContext) session).isPerMessageDeflate();
   }
 
-  static byte[] compress(byte[] input) {
+  // Only the last block can be partial. Don't reserve an input-sized array for highly compressible messages.
+  static final class Chunks {
+    final ArrayList<byte[]> parts = new ArrayList<>();
+    int size;
+    private byte[] current;
+    private int used;
+
+    private byte[] writable(int limit) {
+      if (current == null || used == current.length) {
+        // At the inflate limit, probe one byte to distinguish EOF from overflow.
+        current = new byte[Math.max(1, Math.min(8192, limit - size))];
+        parts.add(current);
+        used = 0;
+      }
+      return current;
+    }
+
+    private void advance(int n) {
+      used += n;
+      size += n;
+    }
+
+    private byte[] toArray() {
+      if (size == parts.get(0).length) return parts.get(0);
+      byte[] body = new byte[size];
+      int offset = 0;
+      for (byte[] part : parts) {
+        int n = Math.min(part.length, size - offset);
+        System.arraycopy(part, 0, body, offset, n);
+        offset += n;
+      }
+      return body;
+    }
+  }
+
+  static Chunks compress(byte[][] inputs, int length) {
     Deflater deflater = new Deflater(Deflater.BEST_SPEED, true);
     try {
-      deflater.setInput(input);
-      byte[] out = new byte[input.length];
-      int n = deflater.deflate(out, 0, out.length, Deflater.SYNC_FLUSH);
-      if (n == out.length || n < 4 || !deflater.needsInput()) return null;
-      return Arrays.copyOf(out, n - 4);
+      Chunks out = new Chunks();
+      for (int i = 0; i < inputs.length; i++) {
+        deflater.setInput(inputs[i]);
+        boolean last = i == inputs.length - 1;
+        int flush = last ? Deflater.SYNC_FLUSH : Deflater.NO_FLUSH;
+        do {
+          byte[] buffer = out.writable(length);
+          out.advance(deflater.deflate(buffer, out.used, buffer.length - out.used, flush));
+          if (out.size >= length) return null;
+        } while (!deflater.needsInput() || (last && out.used == out.current.length));
+      }
+      if (out.size < 4) return null;
+      out.size -= 4; // Omit the sync-flush suffix even if it spans chunks.
+      return out;
     } finally {
       deflater.end();
     }
@@ -69,8 +112,7 @@ public final class PerMessageDeflate {
   static byte[] decompress(byte[] input, int max) throws TioDecodeException {
     Inflater inflater = new Inflater(true);
     try {
-      ByteArrayOutputStream out = new ByteArrayOutputStream();
-      byte[] buffer = new byte[Math.min(max, 8192)];
+      Chunks out = new Chunks();
       inflater.setInput(input);
       boolean appended = false;
       while (!inflater.finished()) {
@@ -79,13 +121,14 @@ public final class PerMessageDeflate {
           inflater.setInput(END);
           appended = true;
         }
-        int n = inflater.inflate(buffer);
-        if (n > max - out.size()) throw new WebSocketServerDecoder.MessageTooLargeException(n, out.size(), max);
+        byte[] buffer = out.writable(max);
+        int n = inflater.inflate(buffer, out.used, buffer.length - out.used);
+        if (n > max - out.size) throw new WebSocketServerDecoder.MessageTooLargeException(n, out.size, max);
         if (n == 0 && !inflater.needsInput() && !inflater.finished()) throw new TioDecodeException("Invalid DEFLATE block");
-        out.write(buffer, 0, n);
+        out.advance(n);
       }
       if (inflater.getRemaining() != 0) throw new TioDecodeException("Unexpected data after DEFLATE stream");
-      return out.toByteArray();
+      return out.toArray();
     } catch (DataFormatException e) {
       throw new TioDecodeException("Invalid compressed WebSocket message");
     } finally {

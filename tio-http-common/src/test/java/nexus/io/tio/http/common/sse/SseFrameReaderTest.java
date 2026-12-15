@@ -1,0 +1,58 @@
+package nexus.io.tio.http.common.sse;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.Assert.*;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.util.Arrays;
+import org.junit.Test;
+
+public class SseFrameReaderTest {
+  @Test public void returnsEachBufferedFrameWithoutWaitingForAnotherRead() throws Exception {
+    ByteArrayInputStream source = new ByteArrayInputStream(": ping\r\n\r\ndata: one\n\n".getBytes(UTF_8)) {
+      @Override public int read() { throw new AssertionError("Expected a bulk read"); }
+      @Override public int read(byte[] bytes, int offset, int length) {
+        if (available() == 0) throw new AssertionError("Unexpected read after complete frame");
+        return super.read(bytes, offset, length);
+      }
+    };
+    try (SseFrameReader reader = new SseFrameReader(source, 11)) {
+      assertArrayEquals(": ping\r\n\r\n".getBytes(UTF_8), reader.nextFrame());
+      assertArrayEquals("data: one\n\n".getBytes(UTF_8), reader.nextFrame());
+    }
+  }
+
+  @Test public void handlesSplitCharactersAndDelimitersAndTrailingBytes() throws Exception {
+    String first = "event: message\r\ndata: 你好\r\n\r\n";
+    byte[] wire = (first + "\ndata: last").getBytes(UTF_8);
+    for (int size = 1; size <= wire.length; size++) {
+      final int chunk = size;
+      ByteArrayInputStream source = new ByteArrayInputStream(wire) {
+        @Override public int read(byte[] bytes, int offset, int length) {
+          return super.read(bytes, offset, Math.min(chunk, length));
+        }
+      };
+      try (SseFrameReader reader = new SseFrameReader(source, wire.length)) {
+        assertArrayEquals(first.getBytes(UTF_8), reader.nextFrame());
+        assertArrayEquals(new byte[] { '\n' }, reader.nextFrame());
+        assertArrayEquals("data: last".getBytes(UTF_8), reader.nextFrame());
+        assertNull(reader.nextFrame());
+        assertNull(reader.nextFrame());
+      }
+    }
+  }
+
+  @Test public void limitsLargeFramesIncludingDelimiter() throws Exception {
+    byte[] wire = new byte[20000];
+    Arrays.fill(wire, (byte) 'x');
+    wire[wire.length - 2] = wire[wire.length - 1] = '\n';
+    try (SseFrameReader reader = new SseFrameReader(new ByteArrayInputStream(wire), wire.length)) {
+      assertArrayEquals(wire, reader.nextFrame());
+      assertNull(reader.nextFrame());
+    }
+    try (SseFrameReader reader = new SseFrameReader(new ByteArrayInputStream(wire), wire.length - 1)) {
+      try { reader.nextFrame(); fail("Expected frame limit"); }
+      catch (IOException expected) { assertTrue(expected.getMessage().contains("limit")); }
+    }
+  }
+}
