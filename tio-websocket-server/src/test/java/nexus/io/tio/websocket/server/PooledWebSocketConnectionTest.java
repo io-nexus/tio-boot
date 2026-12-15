@@ -170,6 +170,38 @@ public class PooledWebSocketConnectionTest {
   }
 
   @Test public void largeTextDoesNotAccumulateASecondFullFrameInDirectMemory() throws Exception {
+    largeText(false);
+  }
+
+  @Test public void largeCompressedTextReleasesInputAndHonorsInflatedLimit() throws Exception {
+    largeText(true);
+    WebsocketServerConfig ws = new WebsocketServerConfig(0, false);
+    ws.setMaxMessageSize(2 * 1024 * 1024);
+    exchange(ws, "permessage-deflate", true, (input, output) -> {
+      byte[] data = new byte[ws.getMaxMessageSize() + 1];
+      new Random(52).nextBytes(data);
+      java.util.Arrays.fill(data, 1500000, data.length, (byte) 'x');
+      byte[] compressed = compressedText(data);
+      assertTrue(compressed.length > 1048576 && compressed.length < ws.getMaxMessageSize());
+      output.write(compressed);
+      output.flush();
+      assertClose(input);
+    });
+  }
+
+  private static byte[] compressedText(byte[] data) {
+    WebSocketRequest request = WebSocketRequest.fromBytes(data);
+    request.setWsOpcode(Opcode.TEXT);
+    try (EncodedBuffer encoded = WebSocketClientEncoder.encodeBuffer(request, null, compressedContext())) {
+      ByteBuffer buffer = encoded.buffer();
+      assertEquals(0xc1, buffer.get(0) & 255);
+      byte[] wire = new byte[buffer.remaining()];
+      buffer.get(wire);
+      return wire;
+    }
+  }
+
+  private void largeText(boolean compressed) throws Exception {
     WebsocketServerConfig ws = new WebsocketServerConfig(0, false);
     ws.setMaxMessageSize(2 * 1024 * 1024);
     ServerTioConfig config = new ServerTioConfig("large-text");
@@ -184,16 +216,22 @@ public class PooledWebSocketConnectionTest {
     new nexus.io.tio.core.ReadCompletionHandler(context);
     WebSocketSessionContext session = new WebSocketSessionContext();
     session.setHandshaked(true);
+    session.setPerMessageDeflate(compressed);
     context.set(session);
     java.lang.reflect.Field field = context.decodeTask.getClass().getDeclaredField("accumulation");
     field.setAccessible(true);
-    byte[] text = new byte[1048576 + 103];
-    java.util.Arrays.fill(text, (byte) 'x');
+    byte[] text = new byte[compressed ? ws.getMaxMessageSize() : 1048576 + 103];
+    if (compressed) {
+      Random random = new Random(9);
+      for (int i = 0; i < text.length; i++) text[i] = (byte) ('a' + random.nextInt(26));
+    } else java.util.Arrays.fill(text, (byte) 'x');
     byte[] unicode = "中文😀".getBytes(StandardCharsets.UTF_8);
     System.arraycopy(unicode, 0, text, 65534, unicode.length);
     ByteArrayOutputStream wire = new ByteArrayOutputStream();
-    send(wire, Opcode.TEXT, true, text);
+    if (compressed) wire.write(compressedText(text));
+    else send(wire, Opcode.TEXT, true, text);
     int firstSize = wire.size();
+    assertTrue(firstSize > 1048576);
     send(wire, Opcode.TEXT, true, new byte[]{'z'});
     byte[] bytes = wire.toByteArray();
     for (int offset = 0; offset < bytes.length;) {

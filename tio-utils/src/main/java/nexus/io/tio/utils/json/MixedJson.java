@@ -46,6 +46,11 @@ public class MixedJson extends Json {
     return getTioJson().toJson(object, longToString);
   }
 
+  @Override
+  public String[] toJsonParts(Object object, boolean longToString) {
+    return (skipNullValueField ? getSkipNullTioJson() : getTioJson()).toJsonParts(object, longToString);
+  }
+
   public <T> T parse(String jsonString, Class<T> type) {
     return getFastJson().parse(jsonString, type);
   }

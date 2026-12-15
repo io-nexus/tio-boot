@@ -72,9 +72,14 @@ public class JsonResult {
 
   public String toString() {
     if (parts == null) return sb.toString();
+    return String.join("", toParts());
+  }
+
+  String[] toParts() {
+    if (parts == null) return new String[]{sb.toString()};
     String[] strings = parts.toArray(new String[parts.size() + 1]);
     strings[parts.size()] = sb.toString();
-    return String.join("", strings);
+    return strings;
   }
 
   public byte[] toBytes() {
@@ -103,18 +108,33 @@ public class JsonResult {
   }
 
   public void addStr(String str) {
-    // Keep large immutable fields by reference until the final join instead of growing the scratch builder.
-    if (str.length() >= 1048576 && !TioJsonKit.needsEscape(str)) {
-      if (parts == null) parts = new ArrayList<>();
-      sb.append('"');
-      parts.add(sb.toString());
-      parts.add(str);
-      prefixLength += sb.length() + str.length();
-      sb.setLength(0);
-      sb.append('"');
+    if (str.length() < 1048576) {
+      TioJsonKit.escape(str, sb);
       return;
     }
-    TioJsonKit.escape(str, sb);
+    if (parts == null) parts = new ArrayList<>();
+    sb.append('"');
+    flushPart();
+    if (!TioJsonKit.needsEscape(str)) {
+      parts.add(str);
+      prefixLength += str.length();
+    } else {
+      // Bound scratch space even when every character expands to a six-character escape.
+      for (int start = 0; start < str.length();) {
+        int end = start + Math.min(32768, str.length() - start);
+        if (end < str.length() && Character.isHighSurrogate(str.charAt(end - 1))) end--;
+        TioJsonKit.escapeRange(str, start, end, sb);
+        flushPart();
+        start = end;
+      }
+    }
+    sb.append('"');
+  }
+
+  private void flushPart() {
+    parts.add(sb.toString());
+    prefixLength += sb.length();
+    sb.setLength(0);
   }
 
   public void addStrNoEscape(String str) {

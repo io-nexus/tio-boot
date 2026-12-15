@@ -88,18 +88,23 @@ public class WebsocketServerAioHandler implements ServerAioHandler {
     }
 
     try {
-      return WebSocketMessageDecoder.decodeRequest(buffer, channelContext, wsServerConfig.getMaxMessageSize());
+      return WebSocketMessageDecoder.decodeRequest(buffer, channelContext, wsServerConfig.getMaxMessageSize(),
+          WebsocketServerAioHandler::tooLarge);
     } catch (WebSocketServerDecoder.MessageTooLargeException e) {
-      // Stop decoding immediately, but let the asynchronous write finish before closing TCP.
-      if (channelContext.decodeTask != null) channelContext.decodeTask.close();
-      log.warn("{} {}; closing with 1009", channelContext, e.getMessage());
-      byte[] reason = "Message too large".getBytes(StandardCharsets.UTF_8);
-      WebSocketResponse close = WebSocketResponse.fromBytes(ByteBuffer.allocate(2 + reason.length).putShort((short) 1009).put(reason).array());
-      close.setWsOpcode(Opcode.CLOSE);
-      close.setKeepConnection(false);
-      if (!Tio.send(channelContext, close)) Tio.remove(channelContext, "WebSocket close write failed");
+      tooLarge(channelContext, e);
       return null;
     }
+  }
+
+  private static void tooLarge(ChannelContext channelContext, WebSocketServerDecoder.MessageTooLargeException e) {
+    // Stop decoding immediately, but let the asynchronous write finish before closing TCP.
+    if (channelContext.decodeTask != null) channelContext.decodeTask.close();
+    log.warn("{} {}; closing with 1009", channelContext, e.getMessage());
+    byte[] reason = "Message too large".getBytes(StandardCharsets.UTF_8);
+    WebSocketResponse close = WebSocketResponse.fromBytes(ByteBuffer.allocate(2 + reason.length).putShort((short) 1009).put(reason).array());
+    close.setWsOpcode(Opcode.CLOSE);
+    close.setKeepConnection(false);
+    if (!Tio.send(channelContext, close)) Tio.remove(channelContext, "WebSocket close write failed");
   }
 
   @Override

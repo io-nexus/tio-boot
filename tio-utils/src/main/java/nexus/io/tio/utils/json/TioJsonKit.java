@@ -663,8 +663,12 @@ public class TioJsonKit {
       sb.ensureCapacity(sb.length() + len + (len >>> 4));
     }
     sb.append('\"');
-    int start = 0;
-    for (int i = 0; i < len; i++) {
+    escapeRange(s, 0, len, sb);
+    sb.append('\"');
+  }
+
+  static void escapeRange(String s, int start, int end, StringBuilder sb) {
+    for (int i = start; i < end; i++) {
       char ch = s.charAt(i);
       if (!needsEscape(ch)) continue;
       if (start < i) sb.append(s, start, i);
@@ -696,8 +700,7 @@ public class TioJsonKit {
             .append(HEX.charAt((ch >>> 4) & 15)).append(HEX.charAt(ch & 15));
       }
     }
-    if (start < len) sb.append(s, start, len);
-    sb.append('\"');
+    if (start < end) sb.append(s, start, end);
   }
 
   public static void setMaxBufferSize(int maxBufferSize) {

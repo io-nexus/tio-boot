@@ -243,6 +243,11 @@ public abstract class Json {
     throw new UnsupportedOperationException(getClass().getName() + " does not support a per-call Long policy");
   }
 
+  /** Concatenate in order for the same JSON. Providers without segmented output return one string. */
+  public String[] toJsonParts(Object object, boolean longToString) {
+    return new String[]{toJson(object, longToString)};
+  }
+
   public abstract byte[] toJsonBytes(Object object);
 
   public abstract Object parse(String stringValue);

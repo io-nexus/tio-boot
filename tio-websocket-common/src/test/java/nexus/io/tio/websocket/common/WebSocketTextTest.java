@@ -55,6 +55,28 @@ public class WebSocketTextTest {
     check(new String(data) + "\ud83d\ude80\udc00", true, true);
   }
 
+  @Test public void segmentsStayInOneFrameAndKeepTheirOriginalByteBudget() throws Exception {
+    WebSocketSessionContext session = new WebSocketSessionContext();
+    session.setPerMessageDeflate(true);
+    context.set(session);
+    String large = new String(new char[16384 * 16]).replace('\0', 'x');
+    for (String[] parts : new String[][]{{"[\"", large, "中文😀", large, "\"]"}, {large, ""},
+        {"\ud83d", "", "\ude80", large}, {"", "hello"}, {}}) {
+      byte[] expected = String.join("", parts).getBytes(StandardCharsets.UTF_8);
+      WebSocketText text = WebSocketText.ofParts(parts);
+      Arrays.fill(parts, "mutated");
+      assertEquals(expected.length, text.byteLength());
+      for (boolean compression : new boolean[]{true, false}) {
+        ByteArrayOutputStream sink = new ByteArrayOutputStream();
+        text.writeClientFrame(sink, compression);
+        ByteBuffer wire = ByteBuffer.wrap(sink.toByteArray());
+        assertEquals(compression && expected.length >= 1024 ? 0xc1 : 0x81, wire.get(0) & 255);
+        assertArrayEquals(expected, WebSocketMessageDecoder.decode(wire, context, expected.length, new WebSocketPacket()).getBody());
+        assertFalse(wire.hasRemaining());
+      }
+    }
+  }
+
   @Test public void writeFailurePropagatesWithoutMutatingTheMessage() throws Exception {
     char[] data = new char[262144];
     Arrays.fill(data, 'x');

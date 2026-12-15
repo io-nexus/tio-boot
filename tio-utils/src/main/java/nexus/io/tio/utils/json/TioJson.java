@@ -81,12 +81,17 @@ public class TioJson extends Json {
    * @param longToString whether Long values are written as JSON strings
    */
   @Override
-  @SuppressWarnings({ "rawtypes", "unchecked" })
   public String toJson(Object object, boolean longToString) {
-    if (object == null) {
-      return "null";
-    }
+    return object == null ? "null" : serialize(object, longToString, JsonResult::toString);
+  }
 
+  @Override
+  public String[] toJsonParts(Object object, boolean longToString) {
+    return object == null ? new String[]{"null"} : serialize(object, longToString, JsonResult::toParts);
+  }
+
+  @SuppressWarnings({ "rawtypes", "unchecked" })
+  private <T> T serialize(Object object, boolean longToString, Function<JsonResult, T> finish) {
     JsonResult ret = TL.get();
     try {
 
@@ -102,7 +107,7 @@ public class TioJson extends Json {
       TioToJson toJson = kit.getToJson(object, skipNullValueField);
 
       toJson.toJson(object, convertDepth, ret);
-      return ret.toString();
+      return finish.apply(ret);
     } finally {
       ret.clear();
     }

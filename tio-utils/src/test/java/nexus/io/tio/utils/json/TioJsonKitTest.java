@@ -61,6 +61,35 @@ public class TioJsonKitTest {
   }
 
   @Test
+  public void jsonPartsRetainPlainFieldsAcrossCallsAndPreserveNumberPolicy() {
+    String field = new String(new char[1048576]).replace('\0', 'x') + "中文😀";
+    for (Json json : new Json[]{new TioJson(), new MixedJson()}) {
+      Object value = Arrays.asList(42L, field, "\n\"", field);
+      String[] parts = json.toJsonParts(value, false);
+      assertSame(field, parts[1]);
+      assertSame(field, parts[3]);
+      assertArrayEquals(new String[]{"\"42\""}, json.toJsonParts(42L, true));
+      assertArrayEquals(new String[]{"null"}, json.toJsonParts(null, false));
+      assertEquals(json.toJson(value, false), String.join("", parts));
+    }
+  }
+
+  @Test
+  public void escapedFieldsBoundScratchAndKeepPairsInOnePart() {
+    String value = new String(new char[32767]).replace('\0', 'a') + "😀\t\n" + new String(new char[1048576]);
+    StringBuilder expected = new StringBuilder();
+    TioJsonKit.escape(value, expected);
+    JsonResult result = new JsonResult();
+    result.addStr(value);
+    assertTrue(result.sb.capacity() < 524288);
+    for (String part : result.toParts()) {
+      assertTrue(part.isEmpty() || !Character.isHighSurrogate(part.charAt(part.length() - 1)));
+    }
+    assertEquals(expected.length(), result.length());
+    assertEquals(expected.toString(), result.toString());
+  }
+
+  @Test
   public void oversizedBackingBufferIsNotRetainedByWorker() {
     JsonResult result = new JsonResult();
     char[] text = new char[65536];

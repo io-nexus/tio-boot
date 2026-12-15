@@ -3,6 +3,7 @@ package nexus.io.tio.websocket.common;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.zip.DataFormatException;
@@ -143,27 +144,40 @@ public final class PerMessageDeflate {
 
     public byte[] decode(byte[] input, int max) throws TioDecodeException {
       if (!takeover || inflater.finished()) inflater.reset();
-      return inflate(inflater, input, max, takeover);
+      return inflate(inflater, input, null, max, takeover);
     }
 
     @Override public void close() { inflater.end(); }
   }
 
   static byte[] decompress(byte[] input, int max) throws TioDecodeException {
+    return decompress(input, null, max);
+  }
+
+  static byte[] decompress(List<byte[]> blocks, int max) throws TioDecodeException {
+    return decompress(blocks.get(0), blocks, max);
+  }
+
+  private static byte[] decompress(byte[] input, List<byte[]> blocks, int max) throws TioDecodeException {
     Inflater inflater = new Inflater(true);
     try {
-      return inflate(inflater, input, max, false);
+      return inflate(inflater, input, blocks, max, false);
     } finally {
       inflater.end();
     }
   }
 
-  private static byte[] inflate(Inflater inflater, byte[] input, int max, boolean takeover) throws TioDecodeException {
+  private static byte[] inflate(Inflater inflater, byte[] input, List<byte[]> blocks, int max, boolean takeover) throws TioDecodeException {
     try (Chunks out = new Chunks()) {
       inflater.setInput(input);
+      int next = 1;
       boolean appended = false;
       while (!inflater.finished()) {
         if (inflater.needsInput()) {
+          if (blocks != null && next < blocks.size()) {
+            inflater.setInput(blocks.get(next++));
+            continue;
+          }
           if (appended) {
             if (takeover) break;
             throw new TioDecodeException("Incomplete compressed WebSocket message");
@@ -179,7 +193,9 @@ public final class PerMessageDeflate {
         if (n == 0 && !inflater.needsInput() && !inflater.finished()) throw new TioDecodeException("Invalid DEFLATE block");
         out.advance(n);
       }
-      if (inflater.getRemaining() != 0) throw new TioDecodeException("Unexpected data after DEFLATE stream");
+      if (inflater.getRemaining() != 0 || (blocks != null && next < blocks.size())) {
+        throw new TioDecodeException("Unexpected data after DEFLATE stream");
+      }
       return out.toArray();
     } catch (DataFormatException e) {
       throw new TioDecodeException("Invalid compressed WebSocket message");
