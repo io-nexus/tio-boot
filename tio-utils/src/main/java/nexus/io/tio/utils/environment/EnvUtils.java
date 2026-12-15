@@ -28,6 +28,7 @@ public class EnvUtils {
   private static String[] args;
   private static Map<String, String> cmdArgsMap = new HashMap<>();
   private static Map<String, String> appMap = new HashMap<>();
+  private static final Map<String, String> defaults = new HashMap<>();
 
   public static String[] getArgs() {
     return args;
@@ -104,7 +105,7 @@ public class EnvUtils {
         value = PropUtils.get(upperCase);
       }
     }
-    return value;
+    return value != null ? value : defaults.get(key);
   }
 
   /**
@@ -347,6 +348,11 @@ public class EnvUtils {
 
   public static void set(String key, String value) {
     appMap.put(key, value);
+  }
+
+  /** Supply a startup fallback without masking explicit settings, including properties loaded later. */
+  public static void setDefault(String key, String value) {
+    defaults.put(key, value);
   }
 
   /** Load a named base file and one optional profile without recursive environment switching. */

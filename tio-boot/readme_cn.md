@@ -9,7 +9,11 @@
 
 ## 概述
 
-### 2.1.6 HTTP 路由变更
+### 模块化启动
+
+同一个业务模块既能单独启动，也能和其他模块共用一个服务。参见[单模块与多模块启动](doc/module-startup.md)：从一个问候接口开始，再加一个时钟接口，用同一端口访问两组路由。
+
+### HTTP 方法路由
 
 `add(path, handler)` 默认注册 GET、POST、PUT、DELETE；框架自动处理 OPTIONS（含 `OPTIONS *`）及 HEAD 的无响应体语义，也可通过 `options(...)`、`head(...)` 定制。详见 [方法路由与升级说明](doc/http-method-routing.md)。
 
@@ -32,9 +36,7 @@ Tio-Boot 是新一代 Java Web 开发框架：更快、更小、更简单！它�
 
 去繁求简，返璞归真，轻装上阵，高效开发。
 
-## 优缺点
-
-### 优势
+## 框架优势
 
 1. **无 Servlet:** 基于 Java AIO 重写网络连接，支持异步、非阻塞和高性能。
 2. **多协议支持:** 一个端口同时支持 UDP、TCP、HTTP 和 WebSocket 协议。
@@ -55,34 +57,25 @@ Tio-Boot 是新一代 Java Web 开发框架：更快、更小、更简单！它�
 3. **性能测试三:** Netty 和 T-IO 对比测试结果。[详情](https://www.tiocloud.com/154)
 4. **性能测试四:** Netty 和 T-IO Http 对比测试结果。[详情](https://tio-boot.cn/zh/performance/05.html)
 
-### 缺点
-
-1. **学习难度高:** 需要深厚的编程基础才能理解相关概念。
-
-Tio-Boot 为开发者提供了高性能和高效的开发工具。然而，由于其复杂的概念和较高的学习门槛，开发者需要具备深厚的编程基础才能充分利用这个框架的优势。
-
 ## 快速开始
 
-Tio-Boot 已发布到 Maven 仓库：[Tio-Boot](https://central.sonatype.com/artifact/com.litongjava/tio-boot)
+下面的 Maven 项目使用 `nexus.io` 的框架依赖。示例中的两个版本属性由应用的父 POM 提供；如果项目独立管理依赖，请先在自己的 POM 中定义它们。
 
-在 `pom.xml` 中添加以下内容：
 ```xml
 <properties>
   <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
   <java.version>1.8</java.version>
   <maven.compiler.source>${java.version}</maven.compiler.source>
   <maven.compiler.target>${java.version}</maven.compiler.target>
-  <tio-boot.version>2.1.2</tio-boot.version>
-  <jfinal-aop.version>1.3.8</jfinal-aop.version>
 </properties>
 <dependencies>
   <dependency>
-    <groupId>com.litongjava</groupId>
+    <groupId>nexus.io</groupId>
     <artifactId>tio-boot</artifactId>
     <version>${tio-boot.version}</version>
   </dependency>
   <dependency>
-    <groupId>com.litongjava</groupId>
+    <groupId>nexus.io</groupId>
     <artifactId>jfinal-aop</artifactId>
     <version>${jfinal-aop.version}</version>
   </dependency>  
@@ -91,28 +84,24 @@ Tio-Boot 已发布到 Maven 仓库：[Tio-Boot](https://central.sonatype.com/art
 
 ### 示例代码
 ```java
-package com.litongjava.tio.web.hello;
+package demo.hello;
 
-import com.litongjava.annotation.AComponentScan;
-import com.litongjava.tio.boot.TioApplication;
+import nexus.io.annotation.AComponentScan;
+import nexus.io.tio.boot.TioApplication;
 
 @AComponentScan
 public class HelloApp {
   public static void main(String[] args) {
-    long start = System.currentTimeMillis();
-    //TioApplicationWrapper.run(HelloApp.class, args);
     TioApplication.run(HelloApp.class, args);
-    long end = System.currentTimeMillis();
-    System.out.println((end - start) + "ms");
   }
 }
 
 ```
 
 ```java
-package com.litongjava.open.chat.controller;
+package demo.hello;
 
-import com.litongjava.annotation.RequestPath;
+import nexus.io.annotation.RequestPath;
 
 @RequestPath("/")
 public class IndexController {
