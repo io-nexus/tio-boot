@@ -36,13 +36,31 @@ public class PerMessageDeflateTest {
   @Test public void exactLimitAllowsFlushButRejectsAnExtraByte() throws Exception {
     for (int size : new int[]{511, 512, 513, 8191, 8192, 8193, 65536}) {
       byte[] body = new byte[size];
-      PerMessageDeflate.Chunks out = PerMessageDeflate.compress(new byte[][]{body}, size);
-      assertEquals(1, out.parts.size());
-      assertTrue(out.parts.get(0).length <= 8192);
-      byte[] wire = Arrays.copyOf(out.parts.get(0), out.size);
+      byte[] wire = compressed(body);
       assertArrayEquals(body, PerMessageDeflate.decompress(wire, size));
       assertThrows(WebSocketServerDecoder.MessageTooLargeException.class, () -> PerMessageDeflate.decompress(wire, size - 1));
     }
     assertThrows(TioDecodeException.class, () -> PerMessageDeflate.decompress(new byte[]{-1}, 8192));
+  }
+
+  @Test public void exactBlockResultRemainsOwnedByCallerAcrossOtherMessages() throws Exception {
+    byte[] original = new byte[8192];
+    Arrays.fill(original, (byte) 37);
+    byte[] first = PerMessageDeflate.decompress(compressed(original), original.length);
+    for (int size : new int[]{512, 8191, 8192, 8193, 8192 * 80}) {
+      byte[] next = new byte[size];
+      Arrays.fill(next, (byte) 65);
+      assertArrayEquals(next, PerMessageDeflate.decompress(compressed(next), size));
+      assertArrayEquals(original, first);
+    }
+  }
+
+  private static byte[] compressed(byte[] body) {
+    try (PerMessageDeflate.Chunks out = new PerMessageDeflate.Chunks()) {
+      assertTrue(PerMessageDeflate.compress(new byte[][]{body}, body.length, out));
+      assertEquals(1, out.parts.size());
+      assertTrue(out.parts.get(0).length <= 8192);
+      return Arrays.copyOf(out.parts.get(0), out.size);
+    }
   }
 }

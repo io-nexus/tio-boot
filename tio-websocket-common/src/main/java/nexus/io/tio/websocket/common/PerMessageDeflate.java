@@ -1,8 +1,10 @@
 package nexus.io.tio.websocket.common;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
 import java.util.zip.Inflater;
@@ -53,7 +55,10 @@ public final class PerMessageDeflate {
   }
 
   // Only the last block can be partial. Don't reserve an input-sized array for highly compressible messages.
-  static final class Chunks {
+  static final class Chunks implements AutoCloseable {
+    // Shared by readers and writers, not per connection or virtual thread. Retain at most 512 KiB.
+    private static final int BLOCK = 8192;
+    private static final ArrayBlockingQueue<byte[]> FREE = new ArrayBlockingQueue<>(64);
     final ArrayList<byte[]> parts = new ArrayList<>();
     int size;
     private byte[] current;
@@ -62,7 +67,9 @@ public final class PerMessageDeflate {
     private byte[] writable(int limit) {
       if (current == null || used == current.length) {
         // At the inflate limit, probe one byte to distinguish EOF from overflow.
-        current = new byte[Math.max(1, Math.min(8192, limit - size))];
+        int length = Math.max(1, Math.min(BLOCK, limit - size));
+        current = length == BLOCK ? FREE.poll() : null;
+        if (current == null) current = new byte[length];
         parts.add(current);
         used = 0;
       }
@@ -75,7 +82,8 @@ public final class PerMessageDeflate {
     }
 
     private byte[] toArray() {
-      if (size == parts.get(0).length) return parts.get(0);
+      // Transfer ownership: a returned message must never be cleared or reused.
+      if (size == parts.get(0).length) return parts.remove(0);
       byte[] body = new byte[size];
       int offset = 0;
       for (byte[] part : parts) {
@@ -85,12 +93,20 @@ public final class PerMessageDeflate {
       }
       return body;
     }
+
+    @Override public void close() {
+      for (byte[] part : parts) {
+        if (part.length != BLOCK) continue;
+        Arrays.fill(part, (byte) 0);
+        if (!FREE.offer(part)) break;
+      }
+      parts.clear();
+    }
   }
 
-  static Chunks compress(byte[][] inputs, int length) {
+  static boolean compress(byte[][] inputs, int length, Chunks out) {
     Deflater deflater = new Deflater(Deflater.BEST_SPEED, true);
     try {
-      Chunks out = new Chunks();
       for (int i = 0; i < inputs.length; i++) {
         deflater.setInput(inputs[i]);
         boolean last = i == inputs.length - 1;
@@ -98,12 +114,12 @@ public final class PerMessageDeflate {
         do {
           byte[] buffer = out.writable(length);
           out.advance(deflater.deflate(buffer, out.used, buffer.length - out.used, flush));
-          if (out.size >= length) return null;
+          if (out.size >= length) return false;
         } while (!deflater.needsInput() || (last && out.used == out.current.length));
       }
-      if (out.size < 4) return null;
+      if (out.size < 4) return false;
       out.size -= 4; // Omit the sync-flush suffix even if it spans chunks.
-      return out;
+      return true;
     } finally {
       deflater.end();
     }
@@ -138,8 +154,7 @@ public final class PerMessageDeflate {
   }
 
   private static byte[] inflate(Inflater inflater, byte[] input, int max, boolean takeover) throws TioDecodeException {
-    try {
-      Chunks out = new Chunks();
+    try (Chunks out = new Chunks()) {
       inflater.setInput(input);
       boolean appended = false;
       while (!inflater.finished()) {

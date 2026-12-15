@@ -22,12 +22,21 @@ final class WebSocketEncoder {
     if (body != null) length = body.length;
     else if (bodies != null) for (byte[] part : bodies) length += part.length;
     int fin = !masked || packet.isWsEof() ? 0x80 : 0;
-    PerMessageDeflate.Chunks compressed = null;
     if (fin != 0 && length >= 1024 && length <= Integer.MAX_VALUE - 14 && compression
         && (packet.getWsOpcode() == Opcode.TEXT || packet.getWsOpcode() == Opcode.BINARY)) {
-      compressed = PerMessageDeflate.compress(body == null ? bodies : new byte[][]{body}, (int) length);
-      if (compressed != null) length = compressed.size;
+      try (PerMessageDeflate.Chunks out = new PerMessageDeflate.Chunks()) {
+        if (PerMessageDeflate.compress(body == null ? bodies : new byte[][]{body}, (int) length, out)) {
+          return frame(packet, masked, fin, out.size, out, allocator);
+        }
+      }
     }
+    return frame(packet, masked, fin, length, null, allocator);
+  }
+
+  private static ByteBuffer frame(WebSocketPacket packet, boolean masked, int fin, long length,
+      PerMessageDeflate.Chunks compressed, IntFunction<ByteBuffer> allocator) {
+    byte[] body = packet.getBody();
+    byte[][] bodies = packet.getBodys();
     int rsv = compressed == null ? 0 : 0x40;
     int headerLength = length < 126 ? 2 : length <= 65535 ? 4 : 10;
     long frameLength = length + headerLength + (masked ? 4 : 0);
