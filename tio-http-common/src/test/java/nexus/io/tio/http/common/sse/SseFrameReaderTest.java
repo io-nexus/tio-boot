@@ -8,6 +8,17 @@ import java.util.Arrays;
 import org.junit.Test;
 
 public class SseFrameReaderTest {
+  @Test public void decodesSingleDataInPlaceAndJoinsMultilineUtf8() {
+    byte[] wire = "event: x\r\ndata: 中🙂\r\nid: 2\r\n\r\n".getBytes(UTF_8);
+    String value = SseFrameReader.data(wire, (bytes, start, length) -> {
+      assertSame(wire, bytes);
+      return new String(bytes, start, length, UTF_8);
+    });
+    assertEquals("中🙂", value);
+    assertNull(SseFrameReader.data(": ping\n\n".getBytes(UTF_8), (b, i, n) -> { throw new AssertionError(); }));
+    assertEquals("一\n\n二", SseFrameReader.data("data:一\ndata\ndata: 二".getBytes(UTF_8)));
+  }
+
   @Test public void extractsOnlyDataWithoutChangingWireOrInterpretingProtocolMarkers() {
     String frame = ": ping\r\nevent: test\r\ndata:\r\ndata:  你好🙂\r\nid: 4\r\ndata:last\r\ndata\r\n\r\n";
     byte[] wire = frame.getBytes(UTF_8);

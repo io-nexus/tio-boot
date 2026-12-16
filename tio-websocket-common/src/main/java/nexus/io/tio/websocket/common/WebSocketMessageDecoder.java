@@ -164,10 +164,17 @@ public final class WebSocketMessageDecoder {
         input.readFully(bytes, 2, WebSocketServerDecoder.headerSize(bytes[1]) - 2);
         header.rewind();
         WebSocketServerDecoder.readHeader(header, decoder != null, max, parts == null ? 0 : parts.size(), packet);
-        byte[] body = new byte[(int) packet.getWsBodyLength()];
+        int length = (int) packet.getWsBodyLength();
+        boolean compressed = (bytes[0] & 0x40) != 0;
+        if (compressed && packet.isWsEof() && parts == null && length >= 8192) {
+          packet.setBody(decoder.decode(input, length, max));
+          packet.setWsBodyLength(packet.getBody().length);
+          return packet;
+        }
+        byte[] body = new byte[length];
         input.readFully(body);
         packet.setBody(body);
-        parts = join(packet, parts, (bytes[0] & 0x40) != 0, max, decoder);
+        parts = join(packet, parts, compressed, max, decoder);
       } while (!packet.isWsEof());
       return packet;
     }

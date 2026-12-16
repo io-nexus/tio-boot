@@ -32,6 +32,25 @@ public class TioJsonKitTest {
   }
 
   @Test
+  public void mediumPlainFieldsAvoidBuilderGrowthWithoutChangingPartsContract() {
+    String field = new String(new char[45000]).replace('\0', '中') + "😀";
+    JsonResult result = new JsonResult();
+    result.addChar('[');
+    result.addStr(field);
+    result.addChar(',');
+    result.addStr("a\nb");
+    result.addChar(']');
+    String expected = "[\"" + field + "\",\"a\\nb\"]";
+    assertTrue(result.sb.capacity() < 1024);
+    assertEquals(expected, result.toString());
+    assertArrayEquals(new String[]{expected}, result.toParts());
+    assertArrayEquals(expected.getBytes(StandardCharsets.UTF_8), result.toBytes());
+    result.clear();
+    result.addStr(field + "\t");
+    assertEquals("\"" + field + "\\t\"", result.toString());
+  }
+
+  @Test
   public void largePlainFieldsDoNotGrowTheScratchBuilder() {
     char[] chars = new char[1048576];
     Arrays.fill(chars, 'x');

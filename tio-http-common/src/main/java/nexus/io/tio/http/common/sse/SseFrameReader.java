@@ -6,10 +6,11 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import nexus.io.tio.core.pool.ByteArrayPool;
 
 /** Reads raw SSE frames without decoding fields, comments or UTF-8. */
 public final class SseFrameReader implements Closeable {
-  private static final int BLOCK_SIZE = 8192;
+  private static final int BLOCK_SIZE = ByteArrayPool.BLOCKS.size();
   private final InputStream source;
   private final int maximum;
   private byte[] buffer = new byte[BLOCK_SIZE];
@@ -51,7 +52,7 @@ public final class SseFrameReader implements Closeable {
         if (blocks == null) blocks = new ArrayList<>();
         blocks.add(buffer);
         prefix += end;
-        buffer = new byte[BLOCK_SIZE];
+        buffer = ByteArrayPool.BLOCKS.acquire();
         end = 0;
       }
       cursor = end;
@@ -73,6 +74,7 @@ public final class SseFrameReader implements Closeable {
     int offset = 0;
     for (byte[] block : blocks) {
       System.arraycopy(block, 0, result, offset, BLOCK_SIZE);
+      ByteArrayPool.BLOCKS.release(block);
       offset += BLOCK_SIZE;
     }
     System.arraycopy(buffer, from, result, offset, cursor - from);
@@ -81,8 +83,18 @@ public final class SseFrameReader implements Closeable {
 
   /** Joins the data fields of one raw frame. No data field returns null; an empty field returns "". */
   public static String data(byte[] frame) {
-    String first = null;
-    StringBuilder lines = null;
+    return data(frame, (bytes, offset, length) -> new String(bytes, offset, length, StandardCharsets.UTF_8));
+  }
+
+  @FunctionalInterface
+  public interface DataDecoder<T> {
+    T decode(byte[] bytes, int offset, int length);
+  }
+
+  /** Decode one read-only UTF-8 range directly from the frame. Only multiline data needs joining. */
+  public static <T> T data(byte[] frame, DataDecoder<T> decoder) {
+    int first = -1, length = 0;
+    byte[] lines = null;
     for (int start = 0; start < frame.length;) {
       int end = start;
       while (end < frame.length && frame[end] != '\n') end++;
@@ -93,17 +105,23 @@ public final class SseFrameReader implements Closeable {
           && frame[start + 3] == 'a' && (end == start + 4 || frame[start + 4] == ':')) {
         int value = Math.min(start + 5, end);
         if (value < end && frame[value] == ' ') value++;
-        String part = new String(frame, value, end - value, StandardCharsets.UTF_8);
-        if (first == null) {
-          first = part;
+        if (first < 0) {
+          first = value;
+          length = end - value;
         } else {
-          if (lines == null) lines = new StringBuilder(first);
-          lines.append('\n').append(part);
+          if (lines == null) {
+            lines = new byte[frame.length];
+            System.arraycopy(frame, first, lines, 0, length);
+          }
+          lines[length++] = '\n';
+          System.arraycopy(frame, value, lines, length, end - value);
+          length += end - value;
         }
       }
       start = next;
     }
-    return lines == null ? first : lines.toString();
+    if (first < 0) return null;
+    return lines == null ? decoder.decode(frame, first, length) : decoder.decode(lines, 0, length);
   }
 
   @Override

@@ -38,6 +38,7 @@ public class JsonResult {
   // StringBuilder 内部对 int、long、double、float 数据写入有优化
   StringBuilder sb = new StringBuilder();
   private ArrayList<String> parts;
+  private boolean multipart;
   private int prefixLength;
   private static final int WINDOW = 8192;
   Writer writer;
@@ -69,6 +70,7 @@ public class JsonResult {
   public void clear() {
     inUse = false;
     parts = null;
+    multipart = false;
     prefixLength = 0;
     writer = null;
     window = null;
@@ -83,11 +85,15 @@ public class JsonResult {
 
   public String toString() {
     if (parts == null) return sb.toString();
-    return String.join("", toParts());
+    return String.join("", segments());
   }
 
   String[] toParts() {
-    if (parts == null) return new String[]{sb.toString()};
+    // Internal sharing of medium fields must not change the public segmentation threshold.
+    return multipart ? segments() : new String[]{toString()};
+  }
+
+  private String[] segments() {
     String[] strings = parts.toArray(new String[parts.size() + 1]);
     strings[parts.size()] = sb.toString();
     return strings;
@@ -152,14 +158,21 @@ public class JsonResult {
       sb.append('"');
       return;
     }
-    if (str.length() < 1048576) {
+    boolean large = str.length() >= 1048576;
+    if (!large && (writer != null || str.length() < 1024 || str.length() <= sb.capacity() - sb.length())) {
       TioJsonKit.escape(str, sb);
       return;
     }
+    boolean escape = TioJsonKit.needsEscape(str);
+    if (!large && escape) {
+      TioJsonKit.escape(str, sb);
+      return;
+    }
+    multipart |= large;
     if (parts == null) parts = new ArrayList<>();
     sb.append('"');
     flushPart();
-    if (!TioJsonKit.needsEscape(str)) {
+    if (!escape) {
       parts.add(str);
       prefixLength += str.length();
     } else {

@@ -1,6 +1,9 @@
 package nexus.io.tio.websocket.common;
 
 import static org.junit.Assert.*;
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
+import java.io.EOFException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Random;
@@ -10,6 +13,40 @@ import nexus.io.tio.server.ServerChannelContext;
 import nexus.io.tio.server.ServerTioConfig;
 
 public class PerMessageDeflateTest {
+  @Test public void clientReadsCompressedInputInBoundedBlocksAndLeavesTheNextFrame() throws Exception {
+    byte[] body = new byte[130000];
+    new Random(127).nextBytes(body);
+    Arrays.fill(body, 72000, body.length, (byte) 1);
+    WebSocketPacket packet = new WebSocketPacket();
+    packet.setBody(body);
+    byte[] first = WebSocketEncoder.encode(packet, false, true, ByteBuffer::allocate).array();
+    assertEquals(0xc2, first[0] & 255);
+    byte[] wire = Arrays.copyOf(first, first.length + 2);
+    wire[first.length] = (byte) 0x89;
+    DataInputStream input = new DataInputStream(new ByteArrayInputStream(wire) {
+      private byte[] block;
+      @Override public int read(byte[] bytes, int start, int length) {
+        assertTrue("read requested " + length, length <= 8192);
+        if (bytes.length > 10) {
+          if (block == null) block = bytes;
+          assertSame("Only one wire buffer per message", block, bytes);
+        }
+        return super.read(bytes, start, Math.min(997, length));
+      }
+    });
+    WebSocketMessageDecoder.ClientReader reader = new WebSocketMessageDecoder.ClientReader();
+    try (PerMessageDeflate.ClientDecoder decoder = new PerMessageDeflate.ClientDecoder(PerMessageDeflate.PARAMETERS)) {
+      byte[] result = reader.read(input, body.length, decoder).getBody();
+      assertEquals(Opcode.PING, reader.read(input, body.length, decoder).getWsOpcode());
+      assertThrows(EOFException.class, () -> reader.read(new DataInputStream(
+          new ByteArrayInputStream(first, 0, first.length - 1)), body.length, decoder));
+      assertThrows(WebSocketServerDecoder.MessageTooLargeException.class, () -> reader.read(
+          new DataInputStream(new ByteArrayInputStream(first)), body.length - 1, decoder));
+      assertArrayEquals(body, reader.read(new DataInputStream(new ByteArrayInputStream(first)), body.length, decoder).getBody());
+      assertArrayEquals(body, result);
+    }
+  }
+
   @Test public void multiChunkFramesAndPlainFallbackRoundTripOnBothEndpoints() throws Exception {
     ServerChannelContext context = new ServerChannelContext(new ServerTioConfig("deflate"));
     WebSocketSessionContext session = new WebSocketSessionContext();

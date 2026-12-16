@@ -1,17 +1,18 @@
 package nexus.io.tio.websocket.common;
 
+import java.io.DataInputStream;
+import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 
 import nexus.io.tio.core.ChannelContext;
 import nexus.io.tio.core.exception.TioDecodeException;
+import nexus.io.tio.core.pool.ByteArrayPool;
 
 /** RFC 7692. Encoders always use an independent 32 KiB window for each message. */
 public final class PerMessageDeflate {
@@ -57,9 +58,8 @@ public final class PerMessageDeflate {
 
   // Only the last block can be partial. Don't reserve an input-sized array for highly compressible messages.
   static final class Chunks implements AutoCloseable {
-    // Shared by readers and writers, not per connection or virtual thread. Retain at most 512 KiB.
-    private static final int BLOCK = 8192;
-    private static final ArrayBlockingQueue<byte[]> FREE = new ArrayBlockingQueue<>(64);
+    private static final ByteArrayPool SMALL = new ByteArrayPool(512, 16);
+    private static final int BLOCK = ByteArrayPool.BLOCKS.size();
     final ArrayList<byte[]> parts = new ArrayList<>();
     int size;
     private byte[] current;
@@ -69,8 +69,9 @@ public final class PerMessageDeflate {
       if (current == null || used == current.length) {
         // At the inflate limit, probe one byte to distinguish EOF from overflow.
         int length = Math.max(1, Math.min(BLOCK, limit - size));
-        current = length == BLOCK ? FREE.poll() : null;
-        if (current == null) current = new byte[length];
+        if (length == BLOCK) current = ByteArrayPool.BLOCKS.acquire();
+        else if (length == SMALL.size()) current = SMALL.acquire();
+        else current = new byte[length];
         parts.add(current);
         used = 0;
       }
@@ -97,9 +98,8 @@ public final class PerMessageDeflate {
 
     @Override public void close() {
       for (byte[] part : parts) {
-        if (part.length != BLOCK) continue;
-        Arrays.fill(part, (byte) 0);
-        if (!FREE.offer(part)) break;
+        if (part.length == BLOCK) ByteArrayPool.BLOCKS.release(part);
+        else if (part.length == SMALL.size()) SMALL.release(part);
       }
       parts.clear();
     }
@@ -147,6 +147,23 @@ public final class PerMessageDeflate {
       return inflate(inflater, input, null, max, takeover);
     }
 
+    // ClientReader validated the wire length. Drain each block before reusing it for the next read.
+    byte[] decode(DataInputStream input, int length, int max) throws IOException, TioDecodeException {
+      if (!takeover || inflater.finished()) inflater.reset();
+      byte[] block = ByteArrayPool.BLOCKS.acquire();
+      try (Chunks out = new Chunks()) {
+        while (length > 0) {
+          int n = Math.min(block.length, length);
+          input.readFully(block, 0, n);
+          inflatePart(inflater, block, n, out, max);
+          length -= n;
+        }
+        return finish(inflater, out, max, takeover);
+      } finally {
+        ByteArrayPool.BLOCKS.release(block);
+      }
+    }
+
     @Override public void close() { inflater.end(); }
   }
 
@@ -169,34 +186,32 @@ public final class PerMessageDeflate {
 
   private static byte[] inflate(Inflater inflater, byte[] input, List<byte[]> blocks, int max, boolean takeover) throws TioDecodeException {
     try (Chunks out = new Chunks()) {
-      inflater.setInput(input);
-      int next = 1;
-      boolean appended = false;
-      while (!inflater.finished()) {
-        if (inflater.needsInput()) {
-          if (blocks != null && next < blocks.size()) {
-            inflater.setInput(blocks.get(next++));
-            continue;
-          }
-          if (appended) {
-            if (takeover) break;
-            throw new TioDecodeException("Incomplete compressed WebSocket message");
-          }
-          // SYNC_FLUSH only: a final block would discard the dictionary for the next message.
-          inflater.setInput(END, 0, takeover ? 4 : END.length);
-          appended = true;
-        }
+      if (blocks == null) inflatePart(inflater, input, input.length, out, max);
+      else for (byte[] block : blocks) inflatePart(inflater, block, block.length, out, max);
+      return finish(inflater, out, max, takeover);
+    }
+  }
+
+  private static byte[] finish(Inflater inflater, Chunks out, int max, boolean takeover) throws TioDecodeException {
+    // SYNC_FLUSH only: a final block would discard the dictionary for the next message.
+    if (!inflater.finished()) inflatePart(inflater, END, takeover ? 4 : END.length, out, max);
+    if (!takeover && !inflater.finished()) throw new TioDecodeException("Incomplete compressed WebSocket message");
+    return out.toArray();
+  }
+
+  private static void inflatePart(Inflater inflater, byte[] input, int length, Chunks out, int max) throws TioDecodeException {
+    if (inflater.finished()) throw new TioDecodeException("Unexpected data after DEFLATE stream");
+    inflater.setInput(input, 0, length);
+    try {
+      while (!inflater.needsInput() && !inflater.finished()) {
         // Small streaming deltas need not allocate an 8 KiB block. Grow normally after the first block.
-        byte[] buffer = out.writable(out.size == 0 && input.length < 512 ? Math.min(512, max) : max);
+        byte[] buffer = out.writable(out.size == 0 && length < Chunks.SMALL.size() ? Math.min(Chunks.SMALL.size(), max) : max);
         int n = inflater.inflate(buffer, out.used, buffer.length - out.used);
         if (n > max - out.size) throw new WebSocketServerDecoder.MessageTooLargeException(n, out.size, max);
         if (n == 0 && !inflater.needsInput() && !inflater.finished()) throw new TioDecodeException("Invalid DEFLATE block");
         out.advance(n);
       }
-      if (inflater.getRemaining() != 0 || (blocks != null && next < blocks.size())) {
-        throw new TioDecodeException("Unexpected data after DEFLATE stream");
-      }
-      return out.toArray();
+      if (inflater.getRemaining() != 0) throw new TioDecodeException("Unexpected data after DEFLATE stream");
     } catch (DataFormatException e) {
       throw new TioDecodeException("Invalid compressed WebSocket message");
     }

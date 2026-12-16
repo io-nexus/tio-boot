@@ -9,10 +9,12 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.zip.Deflater;
 
+import nexus.io.tio.core.pool.ByteArrayPool;
 import nexus.io.tio.utils.encoder.Utf8Utils;
 
 /** A queued text message with an exact byte budget, without a second full UTF-8 copy. */
 public final class WebSocketText {
+  private static final ByteArrayPool BUFFERS = new ByteArrayPool(16384, 4);
   private final String[] parts;
   private final int length;
 
@@ -43,7 +45,15 @@ public final class WebSocketText {
 
   /** Caller serializes writes for the entire frame. Only compressed output needs buffering. */
   public void writeClientFrame(OutputStream out, boolean compression) throws IOException {
-    ByteBuffer buffer = ByteBuffer.allocate(16384);
+    byte[] block = BUFFERS.acquire();
+    try {
+      writeClientFrame(out, compression, ByteBuffer.wrap(block));
+    } finally {
+      BUFFERS.release(block);
+    }
+  }
+
+  private void writeClientFrame(OutputStream out, boolean compression, ByteBuffer buffer) throws IOException {
     CharsetEncoder encoder = StandardCharsets.UTF_8.newEncoder().onMalformedInput(CodingErrorAction.REPLACE);
     if (compression && length >= 1024) {
       try (PerMessageDeflate.Chunks chunks = new PerMessageDeflate.Chunks()) {

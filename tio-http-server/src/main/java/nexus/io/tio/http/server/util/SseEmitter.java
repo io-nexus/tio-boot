@@ -1,5 +1,6 @@
 package nexus.io.tio.http.server.util;
 
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 
 import nexus.io.http.common.sse.ChunkedPacket;
@@ -13,9 +14,7 @@ public class SseEmitter {
 
   public static boolean pushSSEChunk(ChannelContext channelContext, String string) {
     String text = "data:" + string + LFLF;
-    byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-    ChunkedPacket ssePacket = new ChunkedPacket(ChunkEncoder.encodeChunk(bytes));
-    return Tio.bSend(channelContext, ssePacket);
+    return pushChunk(channelContext, text.getBytes(StandardCharsets.UTF_8));
   }
 
   public static boolean pushSSEChunk(ChannelContext channelContext, String event, String data) {
@@ -24,14 +23,19 @@ public class SseEmitter {
       sb.append("event:").append(event).append("\n");
     }
     sb.append("data:").append(data).append(LFLF);
-    byte[] bytes = sb.toString().getBytes(StandardCharsets.UTF_8);
-    ChunkedPacket ssePacket = new ChunkedPacket(ChunkEncoder.encodeChunk(bytes));
-    return Tio.bSend(channelContext, ssePacket);
+    return pushChunk(channelContext, sb.toString().getBytes(StandardCharsets.UTF_8));
   }
 
   public static boolean pushChunk(ChannelContext channelContext, byte[] bytes) {
-    ChunkedPacket ssePacket = new ChunkedPacket(ChunkEncoder.encodeChunk(bytes));
-    return Tio.bSend(channelContext, ssePacket);
+    return Tio.bSend(channelContext, chunkPacket(bytes));
+  }
+
+  static ChunkedPacket chunkPacket(byte[] bytes) {
+    // ChunkEncoder already made a private copy with the complete HTTP framing.
+    byte[] wire = ChunkEncoder.encodeChunk(bytes);
+    ChunkedPacket packet = new ChunkedPacket(wire);
+    packet.setPreEncodedByteBuffer(ByteBuffer.wrap(wire));
+    return packet;
   }
 
   public static void closeSeeConnection(ChannelContext channelContext) {
@@ -40,16 +44,12 @@ public class SseEmitter {
 
   public static void closeChunkConnectionImmediately(ChannelContext channelContext) {
     // 关闭连接
-    byte[] zeroChunk = ChunkEncoder.encodeChunk(new byte[0]);
-    ChunkedPacket endPacket = new ChunkedPacket(zeroChunk);
-    Tio.bSend(channelContext, endPacket);
+    pushChunk(channelContext, new byte[0]);
     Tio.close(channelContext, "remove");
   }
   public static void closeChunkConnection(ChannelContext channelContext) {
     // 关闭连接
-    byte[] zeroChunk = ChunkEncoder.encodeChunk(new byte[0]);
-    ChunkedPacket endPacket = new ChunkedPacket(zeroChunk);
-    Tio.bSend(channelContext, endPacket);
+    pushChunk(channelContext, new byte[0]);
     Tio.remove(channelContext, "remove");
   }
 
