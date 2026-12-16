@@ -23,6 +23,13 @@ public final class WebSocketMessageDecoder {
       this.opcode = opcode;
       this.compressed = compressed;
     }
+
+    // readHeader has already checked the cumulative length. Don't grow the prefix for the last frame.
+    byte[] withTail(int length) {
+      byte[] body = new byte[count + length];
+      System.arraycopy(buf, 0, body, 0, count);
+      return body;
+    }
   }
 
   private WebSocketMessageDecoder() {}
@@ -134,12 +141,17 @@ public final class WebSocketMessageDecoder {
     if ((packet.getWsOpcode() == Opcode.NOT_FIN) != (parts != null)) {
       throw new TioDecodeException("Invalid WebSocket continuation");
     }
-    if (!packet.isWsEof() || parts != null) {
+    if (!packet.isWsEof()) {
       if (parts == null) parts = new Fragments(packet.getWsOpcode(), compressed);
       parts.write(packet.getBody(), 0, packet.getBody().length);
-      if (!packet.isWsEof()) return parts;
+      return parts;
+    }
+    if (parts != null) {
+      byte[] tail = packet.getBody();
+      byte[] body = parts.withTail(tail.length);
+      System.arraycopy(tail, 0, body, parts.size(), tail.length);
       packet.setWsOpcode(parts.opcode);
-      packet.setBody(parts.toByteArray());
+      packet.setBody(body);
       compressed = parts.compressed;
     }
     if (compressed) {
@@ -171,8 +183,17 @@ public final class WebSocketMessageDecoder {
           packet.setWsBodyLength(packet.getBody().length);
           return packet;
         }
-        byte[] body = new byte[length];
-        input.readFully(body);
+        byte[] body;
+        if (parts != null && packet.isWsEof() && packet.getWsOpcode() == Opcode.NOT_FIN) {
+          body = parts.withTail(length);
+          input.readFully(body, parts.size(), length);
+          packet.setWsOpcode(parts.opcode);
+          compressed = parts.compressed;
+          parts = null;
+        } else {
+          body = new byte[length];
+          input.readFully(body);
+        }
         packet.setBody(body);
         parts = join(packet, parts, compressed, max, decoder);
       } while (!packet.isWsEof());

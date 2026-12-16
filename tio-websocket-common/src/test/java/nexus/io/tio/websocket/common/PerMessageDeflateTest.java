@@ -13,6 +13,48 @@ import nexus.io.tio.server.ServerChannelContext;
 import nexus.io.tio.server.ServerTioConfig;
 
 public class PerMessageDeflateTest {
+  @Test public void clientReadsLastContinuationIntoTheReturnedArrayAfterPing() throws Exception {
+    byte[] wire = {1, 1, 'a', (byte) 137, 0, (byte) 128, 3, 'b', 'c', 'd'};
+    byte[][] target = new byte[1][];
+    DataInputStream input = new DataInputStream(new ByteArrayInputStream(wire) {
+      @Override public int read(byte[] bytes, int offset, int length) {
+        if (pos >= 7) target[0] = bytes;
+        return super.read(bytes, offset, Math.min(2, length));
+      }
+    });
+    WebSocketMessageDecoder.ClientReader reader = new WebSocketMessageDecoder.ClientReader();
+    assertEquals(Opcode.PING, reader.read(input, 4, null).getWsOpcode());
+    WebSocketPacket message = reader.read(input, 4, null);
+    assertSame(target[0], message.getBody());
+    assertEquals(Opcode.TEXT, message.getWsOpcode());
+    assertEquals(4, message.getWsBodyLength());
+    assertArrayEquals(new byte[]{'a', 'b', 'c', 'd'}, message.getBody());
+    DataInputStream over = new DataInputStream(new ByteArrayInputStream(wire));
+    assertEquals(Opcode.PING, reader.read(over, 3, null).getWsOpcode());
+    assertThrows(WebSocketServerDecoder.MessageTooLargeException.class, () -> reader.read(over, 3, null));
+    assertEquals(3, over.available());
+  }
+
+  @Test public void fragmentedTextIsIndependentOfEarlierPacketsAndKeepsTheNextFrame() throws Exception {
+    ServerChannelContext context = new ServerChannelContext(new ServerTioConfig("fragments"));
+    byte[] tail = new byte[65537];
+    Arrays.fill(tail, (byte) 'z');
+    int max = 1 + tail.length;
+    ByteBuffer wire = ByteBuffer.allocate(3 + 2 + 10 + tail.length + 2);
+    wire.put((byte) 1).put((byte) 1).put((byte) 'a');
+    wire.put((byte) 0).put((byte) 0);
+    wire.put((byte) 128).put((byte) 127).putLong(tail.length).put(tail);
+    wire.put((byte) 137).put((byte) 0).flip();
+    WebSocketMessageDecoder.decode(wire, context, max, new WebSocketPacket()).getBody()[0] = 'x';
+    WebSocketMessageDecoder.decode(wire, context, max, new WebSocketPacket());
+    WebSocketPacket packet = WebSocketMessageDecoder.decode(wire, context, max, new WebSocketPacket());
+    assertEquals(Opcode.TEXT, packet.getWsOpcode());
+    assertEquals(max, packet.getWsBodyLength());
+    assertEquals('a', packet.getBody()[0]);
+    assertArrayEquals(tail, Arrays.copyOfRange(packet.getBody(), 1, max));
+    assertEquals(Opcode.PING, WebSocketMessageDecoder.decode(wire, context, max, new WebSocketPacket()).getWsOpcode());
+  }
+
   @Test public void clientReadsCompressedInputInBoundedBlocksAndLeavesTheNextFrame() throws Exception {
     byte[] body = new byte[130000];
     new Random(127).nextBytes(body);
