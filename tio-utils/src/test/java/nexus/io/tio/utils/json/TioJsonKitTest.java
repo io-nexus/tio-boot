@@ -51,6 +51,27 @@ public class TioJsonKitTest {
   }
 
   @Test
+  public void mediumEscapedFieldsBoundScratchWithoutPublishingParts() {
+    String field = new String(new char[32767]).replace('\0', 'a') + "😀\n" + new String(new char[300000]);
+    StringBuilder expected = new StringBuilder("[");
+    TioJsonKit.escape(field, expected);
+    expected.append(",42]");
+    JsonResult result = new JsonResult();
+    result.addChar('[');
+    result.addStr(field);
+    result.addChar(',');
+    result.addInt(42);
+    result.addChar(']');
+    assertTrue(result.sb.capacity() < 524288);
+    assertEquals(expected.length(), result.length());
+    assertArrayEquals(new String[]{expected.toString()}, result.toParts());
+    assertArrayEquals(expected.toString().getBytes(StandardCharsets.UTF_8), result.toBytes());
+    result.clear();
+    result.addStr("next");
+    assertEquals("\"next\"", result.toString());
+  }
+
+  @Test
   public void largePlainFieldsDoNotGrowTheScratchBuilder() {
     char[] chars = new char[1048576];
     Arrays.fill(chars, 'x');

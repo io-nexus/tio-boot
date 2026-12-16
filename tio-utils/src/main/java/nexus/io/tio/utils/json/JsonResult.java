@@ -159,12 +159,14 @@ public class JsonResult {
       return;
     }
     boolean large = str.length() >= 1048576;
-    if (!large && (writer != null || str.length() < 1024 || str.length() <= sb.capacity() - sb.length())) {
+    // Escapes can expand a field sixfold even if its input fits the current builder.
+    boolean chunk = str.length() >= 262144;
+    if (!chunk && (writer != null || str.length() < 1024 || str.length() <= sb.capacity() - sb.length())) {
       TioJsonKit.escape(str, sb);
       return;
     }
     boolean escape = TioJsonKit.needsEscape(str);
-    if (!large && escape) {
+    if (!chunk && escape) {
       TioJsonKit.escape(str, sb);
       return;
     }
