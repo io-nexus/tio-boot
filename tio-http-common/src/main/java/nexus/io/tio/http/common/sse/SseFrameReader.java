@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import nexus.io.tio.core.pool.ByteArrayPool;
+import nexus.io.tio.http.common.encoder.ChunkEncoder;
 
 /** Reads raw SSE frames without decoding fields, comments or UTF-8. */
 public final class SseFrameReader implements Closeable {
@@ -26,6 +27,28 @@ public final class SseFrameReader implements Closeable {
 
   /** Returns one owned frame including its LF or CRLF blank line, or a final unterminated frame before null. */
   public byte[] nextFrame() throws IOException {
+    return nextFrame(null);
+  }
+
+  /** An owned HTTP chunk. Inspect only the SSE range and never modify the wire bytes after sending. */
+  public static final class Chunk {
+    private byte[] wire;
+    private int offset;
+    private int length;
+
+    private Chunk() {}
+    public byte[] wire() { return wire; }
+    public int offset() { return offset; }
+    public int length() { return length; }
+  }
+
+  /** Assemble the event directly into its HTTP chunk, without a separate frame-sized array. */
+  public Chunk nextChunk() throws IOException {
+    Chunk chunk = new Chunk();
+    return nextFrame(chunk) == null ? null : chunk;
+  }
+
+  private byte[] nextFrame(Chunk chunk) throws IOException {
     int cursor = start;
     boolean blank = true;
     ArrayList<byte[]> blocks = null;
@@ -35,7 +58,7 @@ public final class SseFrameReader implements Closeable {
         byte value = buffer[cursor++];
         if (cursor - start > maximum - prefix) throw new IOException("SSE event exceeds the configured limit");
         if (value == '\n') {
-          if (blank) return frame(blocks, cursor);
+          if (blank) return frame(blocks, cursor, chunk);
           blank = true;
         } else if (value != '\r') {
           blank = false;
@@ -59,20 +82,26 @@ public final class SseFrameReader implements Closeable {
       int count = source.read(buffer, end, buffer.length - end);
       if (count == -1) {
         eof = true;
-        return closed || (blocks == null && end == 0) ? null : frame(blocks, end);
+        return closed || (blocks == null && end == 0) ? null : frame(blocks, end, chunk);
       }
       end += count;
     }
     return null;
   }
 
-  private byte[] frame(ArrayList<byte[]> blocks, int cursor) {
+  private byte[] frame(ArrayList<byte[]> blocks, int cursor, Chunk chunk) {
     int from = start;
     start = cursor;
-    if (blocks == null) return Arrays.copyOfRange(buffer, from, cursor);
-    byte[] result = new byte[blocks.size() * BLOCK_SIZE + cursor - from];
+    if (blocks == null && chunk == null) return Arrays.copyOfRange(buffer, from, cursor);
+    int length = (blocks == null ? 0 : blocks.size() * BLOCK_SIZE) + cursor - from;
+    byte[] result = chunk == null ? new byte[length] : ChunkEncoder.allocateChunk(length);
     int offset = 0;
-    for (byte[] block : blocks) {
+    if (chunk != null) {
+      chunk.wire = result;
+      chunk.length = length;
+      chunk.offset = offset = result.length - ChunkEncoder.CRLF.length - length;
+    }
+    if (blocks != null) for (byte[] block : blocks) {
       System.arraycopy(block, 0, result, offset, BLOCK_SIZE);
       ByteArrayPool.BLOCKS.release(block);
       offset += BLOCK_SIZE;
@@ -93,11 +122,17 @@ public final class SseFrameReader implements Closeable {
 
   /** Decode one read-only UTF-8 range directly from the frame. Only multiline data needs joining. */
   public static <T> T data(byte[] frame, DataDecoder<T> decoder) {
+    return data(frame, 0, frame.length, decoder);
+  }
+
+  public static <T> T data(byte[] frame, int offset, int size, DataDecoder<T> decoder) {
+    if (offset < 0 || size < 0 || offset > frame.length - size) throw new IndexOutOfBoundsException();
+    int limit = offset + size;
     int first = -1, length = 0;
     byte[] lines = null;
-    for (int start = 0; start < frame.length;) {
+    for (int start = offset; start < limit;) {
       int end = start;
-      while (end < frame.length && frame[end] != '\n') end++;
+      while (end < limit && frame[end] != '\n') end++;
       int next = end + 1;
       if (end > start && frame[end - 1] == '\r') end--;
       if (end == start) break;
@@ -110,7 +145,7 @@ public final class SseFrameReader implements Closeable {
           length = end - value;
         } else {
           if (lines == null) {
-            lines = new byte[frame.length];
+            lines = new byte[size];
             System.arraycopy(frame, first, lines, 0, length);
           }
           lines[length++] = '\n';

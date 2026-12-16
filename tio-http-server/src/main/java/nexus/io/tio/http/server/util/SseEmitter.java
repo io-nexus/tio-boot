@@ -7,6 +7,7 @@ import nexus.io.http.common.sse.ChunkedPacket;
 import nexus.io.tio.core.ChannelContext;
 import nexus.io.tio.core.Tio;
 import nexus.io.tio.http.common.encoder.ChunkEncoder;
+import nexus.io.tio.http.common.sse.SseFrameReader;
 
 public class SseEmitter {
 
@@ -31,8 +32,15 @@ public class SseEmitter {
   }
 
   static ChunkedPacket chunkPacket(byte[] bytes) {
-    // ChunkEncoder already made a private copy with the complete HTTP framing.
-    byte[] wire = ChunkEncoder.encodeChunk(bytes);
+    return wirePacket(ChunkEncoder.encodeChunk(bytes));
+  }
+
+  /** Transfer the reader's private HTTP chunk without framing or copying it again. */
+  public static boolean pushFrame(ChannelContext channelContext, SseFrameReader.Chunk chunk) {
+    return Tio.bSend(channelContext, wirePacket(chunk.wire()));
+  }
+
+  private static ChunkedPacket wirePacket(byte[] wire) {
     ChunkedPacket packet = new ChunkedPacket(wire);
     packet.setPreEncodedByteBuffer(ByteBuffer.wrap(wire));
     return packet;

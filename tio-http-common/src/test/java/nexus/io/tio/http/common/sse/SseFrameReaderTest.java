@@ -63,6 +63,29 @@ public class SseFrameReaderTest {
     }
   }
 
+  @Test public void chunkOwnsTheExactWireAndExposesOnlyTheEventToDecoders() throws Exception {
+    for (int length : new int[] { 15, 16, 255, 256, 8192, 8193, 65536 }) {
+      byte[] data = new byte[length - 8];
+      Arrays.fill(data, (byte) 'x');
+      String frame = "data: " + new String(data, UTF_8) + "\n\n";
+      String rest = "data: 一\r\ndata: 二";
+      byte[] bytes = (frame + rest).getBytes(UTF_8);
+      try (SseFrameReader reader = new SseFrameReader(new ByteArrayInputStream(bytes), Math.max(32, length))) {
+        SseFrameReader.Chunk first = reader.nextChunk();
+        SseFrameReader.Chunk tail = reader.nextChunk();
+        assertNull(reader.nextChunk());
+        assertEquals(Integer.toHexString(length) + "\r\n" + frame + "\r\n", new String(first.wire(), UTF_8));
+        assertEquals(length, first.length());
+        assertArrayEquals(data, SseFrameReader.data(first.wire(), first.offset(), first.length(), (wire, start, size) -> {
+          assertSame(first.wire(), wire);
+          return Arrays.copyOfRange(wire, start, start + size);
+        }));
+        assertEquals("一\n二", SseFrameReader.data(tail.wire(), tail.offset(), tail.length(),
+            (wire, start, size) -> new String(wire, start, size, UTF_8)));
+      }
+    }
+  }
+
   @Test public void limitsLargeFramesIncludingDelimiter() throws Exception {
     byte[] wire = new byte[20000];
     Arrays.fill(wire, (byte) 'x');
