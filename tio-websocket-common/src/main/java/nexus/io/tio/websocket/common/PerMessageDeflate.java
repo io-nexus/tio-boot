@@ -64,9 +64,16 @@ public final class PerMessageDeflate {
     int size;
     private byte[] current;
     private int used;
+    private long retain = Long.MAX_VALUE;
+    private boolean counting;
 
     private byte[] writable(int limit) {
       if (current == null || used == current.length) {
+        if (size >= retain) {
+          counting = true;
+          used = 0;
+          return current;
+        }
         // At the inflate limit, probe one byte to distinguish EOF from overflow.
         int length = Math.max(1, Math.min(BLOCK, limit - size));
         if (length == BLOCK) current = ByteArrayPool.BLOCKS.acquire();
@@ -158,7 +165,8 @@ public final class PerMessageDeflate {
           inflatePart(inflater, block, n, out, max);
           length -= n;
         }
-        return finish(inflater, out, max, takeover);
+        finish(inflater, out, max, takeover);
+        return out.toArray();
       } finally {
         ByteArrayPool.BLOCKS.release(block);
       }
@@ -190,22 +198,36 @@ public final class PerMessageDeflate {
   }
 
   private static byte[] inflate(Inflater inflater, byte[] input, List<byte[]> blocks, int max, boolean takeover) throws TioDecodeException {
+    int length;
     try (Chunks out = new Chunks()) {
+      // Only independent, replayable input can trade a second pass for a smaller peak.
+      // Keep one pass for small messages and expansion below 8:1.
+      if (input != null && !takeover) out.retain = Math.max(1048576L, 8L * input.length);
       if (blocks == null) inflatePart(inflater, input, input.length, out, max);
       else for (int i = 0; i < blocks.size(); i++) {
         // Don't keep compressed input alive while growing and joining the inflated output.
         byte[] block = blocks.set(i, null);
         inflatePart(inflater, block, block.length, out, max);
       }
-      return finish(inflater, out, max, takeover);
+      finish(inflater, out, max, takeover);
+      if (!out.counting) return out.toArray();
+      length = out.size;
+    }
+    // The first pass validated the stream and enforced max. Inflate straight into the owned result.
+    inflater.reset();
+    try (Chunks out = new Chunks()) {
+      out.current = new byte[length];
+      out.parts.add(out.current);
+      inflatePart(inflater, input, input.length, out, length);
+      finish(inflater, out, length, false);
+      return out.toArray();
     }
   }
 
-  private static byte[] finish(Inflater inflater, Chunks out, int max, boolean takeover) throws TioDecodeException {
+  private static void finish(Inflater inflater, Chunks out, int max, boolean takeover) throws TioDecodeException {
     // SYNC_FLUSH only: a final block would discard the dictionary for the next message.
     if (!inflater.finished()) inflatePart(inflater, END, takeover ? 4 : END.length, out, max);
     if (!takeover && !inflater.finished()) throw new TioDecodeException("Incomplete compressed WebSocket message");
-    return out.toArray();
   }
 
   private static void inflatePart(Inflater inflater, byte[] input, int length, Chunks out, int max) throws TioDecodeException {

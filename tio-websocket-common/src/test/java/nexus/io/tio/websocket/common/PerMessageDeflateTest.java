@@ -128,6 +128,21 @@ public class PerMessageDeflateTest {
     }
   }
 
+  @Test public void highExpansionPreservesTheExactLimitAndIndependentClientState() throws Exception {
+    byte[] original = new byte[1048576 + 8193];
+    Arrays.fill(original, (byte) 'z');
+    byte[] wire = compressed(original);
+    assertArrayEquals(original, PerMessageDeflate.decompress(wire, original.length));
+    assertThrows(WebSocketServerDecoder.MessageTooLargeException.class,
+        () -> PerMessageDeflate.decompress(wire, original.length - 1));
+    try (PerMessageDeflate.ClientDecoder decoder = new PerMessageDeflate.ClientDecoder(PerMessageDeflate.PARAMETERS)) {
+      byte[] result = decoder.decode(wire, original.length * 2);
+      byte[] next = new byte[8192];
+      assertArrayEquals(next, decoder.decode(compressed(next), next.length));
+      assertArrayEquals(original, result);
+    }
+  }
+
   @Test public void exactLimitAllowsFlushButRejectsAnExtraByte() throws Exception {
     for (int size : new int[]{511, 512, 513, 8191, 8192, 8193, 65536}) {
       byte[] body = new byte[size];
