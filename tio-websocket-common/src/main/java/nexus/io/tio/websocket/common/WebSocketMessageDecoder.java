@@ -113,7 +113,6 @@ public final class WebSocketMessageDecoder {
           onOverflow.accept(context, overflow);
           return null;
         }
-        blocks.clear();
         frame.setBody(body);
         frame.setWsBodyLength(body.length);
       }

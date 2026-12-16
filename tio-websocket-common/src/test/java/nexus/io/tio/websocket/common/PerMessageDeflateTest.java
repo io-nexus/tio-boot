@@ -5,6 +5,7 @@ import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.EOFException;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Random;
 import org.junit.Test;
@@ -109,6 +110,21 @@ public class PerMessageDeflateTest {
         assertArrayEquals(body, WebSocketMessageDecoder.decode(frame, context, body.length, new WebSocketPacket()).getBody());
         assertFalse(frame.hasRemaining());
       }
+    }
+  }
+
+  @Test public void serverConsumesCompressedBlocksOnSuccessAndOverflow() throws Exception {
+    byte[] original = new byte[131073];
+    Arrays.fill(original, (byte) 'x');
+    byte[] wire = compressed(original);
+    for (int limit : new int[]{original.length, original.length - 1}) {
+      ArrayList<byte[]> blocks = new ArrayList<>();
+      for (int i = 0; i < wire.length; i += 37) {
+        blocks.add(Arrays.copyOfRange(wire, i, Math.min(i + 37, wire.length)));
+      }
+      if (limit == original.length) assertArrayEquals(original, PerMessageDeflate.decompress(blocks, limit));
+      else assertThrows(WebSocketServerDecoder.MessageTooLargeException.class, () -> PerMessageDeflate.decompress(blocks, limit));
+      assertTrue("The decoder owns the compressed input blocks", blocks.isEmpty());
     }
   }
 

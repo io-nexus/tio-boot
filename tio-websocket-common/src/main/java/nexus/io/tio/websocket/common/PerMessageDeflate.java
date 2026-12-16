@@ -171,8 +171,13 @@ public final class PerMessageDeflate {
     return decompress(input, null, max);
   }
 
+  // Takes ownership of the server's mutable wire blocks, including on a decode error.
   static byte[] decompress(List<byte[]> blocks, int max) throws TioDecodeException {
-    return decompress(blocks.get(0), blocks, max);
+    try {
+      return decompress(null, blocks, max);
+    } finally {
+      blocks.clear();
+    }
   }
 
   private static byte[] decompress(byte[] input, List<byte[]> blocks, int max) throws TioDecodeException {
@@ -187,7 +192,11 @@ public final class PerMessageDeflate {
   private static byte[] inflate(Inflater inflater, byte[] input, List<byte[]> blocks, int max, boolean takeover) throws TioDecodeException {
     try (Chunks out = new Chunks()) {
       if (blocks == null) inflatePart(inflater, input, input.length, out, max);
-      else for (byte[] block : blocks) inflatePart(inflater, block, block.length, out, max);
+      else for (int i = 0; i < blocks.size(); i++) {
+        // Don't keep compressed input alive while growing and joining the inflated output.
+        byte[] block = blocks.set(i, null);
+        inflatePart(inflater, block, block.length, out, max);
+      }
       return finish(inflater, out, max, takeover);
     }
   }
