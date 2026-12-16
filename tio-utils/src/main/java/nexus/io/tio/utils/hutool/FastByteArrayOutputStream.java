@@ -84,17 +84,18 @@ public class FastByteArrayOutputStream extends OutputStream {
    * @throws IORuntimeException IO异常
    */
   public void writeTo(OutputStream out) throws IOException {
-    final int index = buffer.index();
-    byte[] buf;
+    writeTo(out, size());
+  }
 
-    for (int i = 0; i < index; i++) {
-      buf = buffer.array(i);
-      out.write(buf);
+  /** Write the first length bytes directly from the segments without flattening them. */
+  public void writeTo(OutputStream out, int length) throws IOException {
+    if (length < 0 || length > size()) throw new IndexOutOfBoundsException();
+    for (int i = 0; length > 0; i++) {
+      byte[] bytes = buffer.array(i);
+      int count = Math.min(length, bytes.length);
+      out.write(bytes, 0, count);
+      length -= count;
     }
-    if (index >= 0) {
-      out.write(buffer.array(index), 0, buffer.offset());
-    }
-
   }
 
   /**

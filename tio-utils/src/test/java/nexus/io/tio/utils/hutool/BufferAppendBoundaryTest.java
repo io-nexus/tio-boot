@@ -5,6 +5,29 @@ import org.testng.annotations.Test;
 
 public class BufferAppendBoundaryTest {
   @Test
+  public void prefixWritesStopInsideSharedSegmentsAndRejectUnwrittenBytes() throws Exception {
+    FastByteArrayOutputStream stream = new FastByteArrayOutputStream(8);
+    stream.write(1);
+    stream.writeShared(new byte[]{2, 3, 4});
+    stream.write(5);
+    byte[] expected = {1, 2, 3, 4, 5};
+    for (int n = 0; n <= expected.length; n++) {
+      java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+      stream.writeTo(out, n);
+      assertArrayEquals(java.util.Arrays.copyOf(expected, n), out.toByteArray());
+    }
+    for (int n : new int[]{-1, 6}) {
+      java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+      try {
+        stream.writeTo(out, n);
+        fail("Invalid prefix length");
+      } catch (IndexOutOfBoundsException expectedError) {
+        assertEquals(0, out.size());
+      }
+    }
+  }
+
+  @Test
   public void sharedSegmentsSealOnlyTheTailAndSurviveFurtherWrites() throws Exception {
     FastByteBuffer buffer = new FastByteBuffer(8);
     byte[] payload = {2, 3, 4};
