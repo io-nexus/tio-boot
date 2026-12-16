@@ -8,6 +8,22 @@ import java.util.Arrays;
 import org.junit.Test;
 
 public class SseFrameReaderTest {
+  @Test public void finalChunkSurvivesReaderReuseAndRepeatedEof() throws Exception {
+    byte[] frame = "data: last".getBytes(UTF_8);
+    SseFrameReader.Chunk saved;
+    try (SseFrameReader reader = new SseFrameReader(new ByteArrayInputStream(frame), frame.length)) {
+      saved = reader.nextChunk();
+      assertNull(reader.nextFrame());
+      assertNull(reader.nextChunk());
+    }
+    for (int i = 0; i < 70; i++) {
+      try (SseFrameReader reader = new SseFrameReader(new ByteArrayInputStream("data: other".getBytes(UTF_8)), 32)) {
+        assertEquals("other", SseFrameReader.data(reader.nextFrame()));
+      }
+    }
+    assertEquals("a\r\ndata: last\r\n", new String(saved.wire(), UTF_8));
+  }
+
   @Test public void decodesSingleDataInPlaceAndJoinsMultilineUtf8() {
     byte[] wire = "event: x\r\ndata: 中🙂\r\nid: 2\r\n\r\n".getBytes(UTF_8);
     String value = SseFrameReader.data(wire, (bytes, start, length) -> {

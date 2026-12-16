@@ -14,7 +14,7 @@ public final class SseFrameReader implements Closeable {
   private static final int BLOCK_SIZE = ByteArrayPool.BLOCKS.size();
   private final InputStream source;
   private final int maximum;
-  private byte[] buffer = new byte[BLOCK_SIZE];
+  private byte[] buffer = ByteArrayPool.BLOCKS.acquire();
   private int start;
   private int end;
   private boolean eof;
@@ -82,7 +82,11 @@ public final class SseFrameReader implements Closeable {
       int count = source.read(buffer, end, buffer.length - end);
       if (count == -1) {
         eof = true;
-        return closed || (blocks == null && end == 0) ? null : frame(blocks, end, chunk);
+        byte[] last = closed || (blocks == null && end == 0) ? null : frame(blocks, end, chunk);
+        // Only the reading thread can return scratch. close() may race an in-flight read.
+        ByteArrayPool.BLOCKS.release(buffer);
+        buffer = null;
+        return last;
       }
       end += count;
     }

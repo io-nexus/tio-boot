@@ -163,7 +163,12 @@ public class PerMessageDeflateTest {
   }
 
   @Test public void serverConsumesCompressedBlocksOnSuccessAndOverflow() throws Exception {
-    byte[] original = new byte[131073];
+    checkServerBlocks(131073);
+    checkServerBlocks(1048576 + 8193);
+  }
+
+  private static void checkServerBlocks(int size) throws Exception {
+    byte[] original = new byte[size];
     Arrays.fill(original, (byte) 'x');
     byte[] wire = compressed(original);
     for (int limit : new int[]{original.length, original.length - 1}) {
@@ -175,6 +180,11 @@ public class PerMessageDeflateTest {
       else assertThrows(WebSocketServerDecoder.MessageTooLargeException.class, () -> PerMessageDeflate.decompress(blocks, limit));
       assertTrue("The decoder owns the compressed input blocks", blocks.isEmpty());
     }
+    ArrayList<byte[]> broken = new ArrayList<>();
+    broken.add(wire);
+    broken.add(new byte[]{-1, -1, -1, -1, -1});
+    assertThrows(TioDecodeException.class, () -> PerMessageDeflate.decompress(broken, original.length));
+    assertTrue(broken.isEmpty());
   }
 
   @Test public void highExpansionPreservesTheExactLimitAndIndependentClientState() throws Exception {

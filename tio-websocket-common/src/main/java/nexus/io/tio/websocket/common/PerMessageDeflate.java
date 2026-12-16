@@ -185,7 +185,7 @@ public final class PerMessageDeflate {
       } finally {
         ByteArrayPool.BLOCKS.release(block);
       }
-      return inflateExact(inflater, replay, size);
+      return inflateExact(inflater, replay, null, size);
     }
 
     @Override public void close() { inflater.end(); }
@@ -218,27 +218,43 @@ public final class PerMessageDeflate {
     try (Chunks out = new Chunks()) {
       // Only independent, replayable input can trade a second pass for a smaller peak.
       // Keep one pass for small messages and expansion below 8:1.
-      if (input != null && !takeover) out.retain = Math.max(REPLAY_THRESHOLD, 8L * input.length);
-      if (blocks == null) inflatePart(inflater, input, input.length, out, max);
-      else for (int i = 0; i < blocks.size(); i++) {
-        // Don't keep compressed input alive while growing and joining the inflated output.
-        byte[] block = blocks.set(i, null);
-        inflatePart(inflater, block, block.length, out, max);
+      if (!takeover) {
+        long wire = 0;
+        if (blocks == null) wire = input.length;
+        else for (byte[] block : blocks) wire += block.length;
+        long retain = Math.max(REPLAY_THRESHOLD, 8 * wire);
+        if (retain < max) out.retain = retain;
       }
+      inflateInput(inflater, input, blocks, out, max);
       finish(inflater, out, max, takeover);
-      if (!out.counting) return out.toArray();
+      if (!out.counting) {
+        if (blocks != null) blocks.clear();
+        return out.toArray();
+      }
       length = out.size;
     }
-    return inflateExact(inflater, input, length);
+    return inflateExact(inflater, input, blocks, length);
   }
 
-  private static byte[] inflateExact(Inflater inflater, byte[] input, int length) throws TioDecodeException {
+  private static void inflateInput(Inflater inflater, byte[] input, List<byte[]> blocks, Chunks out, int max) throws TioDecodeException {
+    if (blocks == null) {
+      inflatePart(inflater, input, input.length, out, max);
+      return;
+    }
+    // Keep the wire blocks only while a replay can still avoid joining the expanded message.
+    for (int i = 0; i < blocks.size(); i++) {
+      byte[] block = out.retain == Long.MAX_VALUE ? blocks.set(i, null) : blocks.get(i);
+      inflatePart(inflater, block, block.length, out, max);
+    }
+  }
+
+  private static byte[] inflateExact(Inflater inflater, byte[] input, List<byte[]> blocks, int length) throws TioDecodeException {
     // The first pass validated the stream and enforced max. Inflate straight into the owned result.
     inflater.reset();
     try (Chunks out = new Chunks()) {
       out.current = new byte[length];
       out.parts.add(out.current);
-      inflatePart(inflater, input, input.length, out, length);
+      inflateInput(inflater, input, blocks, out, length);
       finish(inflater, out, length, false);
       return out.toArray();
     }
