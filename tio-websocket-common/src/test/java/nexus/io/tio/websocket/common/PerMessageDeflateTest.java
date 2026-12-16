@@ -8,6 +8,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Random;
+import java.util.zip.Deflater;
 import org.junit.Test;
 import nexus.io.tio.core.exception.TioDecodeException;
 import nexus.io.tio.server.ServerChannelContext;
@@ -88,6 +89,54 @@ public class PerMessageDeflateTest {
       assertArrayEquals(body, reader.read(new DataInputStream(new ByteArrayInputStream(first)), body.length, decoder).getBody());
       assertArrayEquals(body, result);
     }
+  }
+
+  @Test public void pullClientExpandsLargeIndependentMessagesWithoutConsumingTheFollowingFrame() throws Exception {
+    byte[] body = new byte[3 * 1048576 + 7];
+    Arrays.fill(body, (byte) 'z');
+    WebSocketPacket packet = new WebSocketPacket();
+    packet.setBody(body);
+    byte[] frame = WebSocketEncoder.encode(packet, false, true, ByteBuffer::allocate).array();
+    assertEquals(0xc2, frame[0] & 255);
+    assertTrue(frame.length > 8192);
+    byte[] wire = Arrays.copyOf(frame, frame.length + 2);
+    wire[frame.length] = (byte) 0x89;
+    DataInputStream input = new DataInputStream(new ByteArrayInputStream(wire) {
+      @Override public int read(byte[] bytes, int offset, int length) {
+        assertTrue(length <= 8192);
+        return super.read(bytes, offset, Math.min(37, length));
+      }
+    });
+    WebSocketMessageDecoder.ClientReader reader = new WebSocketMessageDecoder.ClientReader();
+    try (PerMessageDeflate.ClientDecoder decoder = new PerMessageDeflate.ClientDecoder(PerMessageDeflate.PARAMETERS)) {
+      byte[] result = reader.read(input, body.length, decoder).getBody();
+      assertEquals(Opcode.PING, reader.read(input, body.length, decoder).getWsOpcode());
+      assertThrows(EOFException.class, () -> reader.read(new DataInputStream(
+          new ByteArrayInputStream(frame, 0, frame.length - 1)), body.length, decoder));
+      assertThrows(WebSocketServerDecoder.MessageTooLargeException.class, () -> reader.read(
+          new DataInputStream(new ByteArrayInputStream(frame)), body.length - 1, decoder));
+      assertArrayEquals(body, reader.read(new DataInputStream(new ByteArrayInputStream(frame)), body.length, decoder).getBody());
+      assertArrayEquals(body, result);
+    }
+  }
+
+  @Test public void largeStreamPreservesTheDictionaryAcrossMessages() throws Exception {
+    byte[] body = new byte[3 * 1048576];
+    byte[] tail = new byte[8192];
+    new Random(127).nextBytes(tail);
+    System.arraycopy(tail, 0, body, body.length - tail.length, tail.length);
+    Deflater encoder = new Deflater(Deflater.BEST_SPEED, true);
+    try (PerMessageDeflate.ClientDecoder decoder = new PerMessageDeflate.ClientDecoder("permessage-deflate")) {
+      byte[] buffer = new byte[65536];
+      encoder.setInput(body);
+      int length = encoder.deflate(buffer, 0, buffer.length, Deflater.SYNC_FLUSH) - 4;
+      assertTrue(length > 8192 && length < buffer.length - 4);
+      assertArrayEquals(body, decoder.decode(new DataInputStream(new ByteArrayInputStream(buffer)), length, body.length));
+      encoder.setInput(tail);
+      int next = encoder.deflate(buffer, 0, buffer.length, Deflater.SYNC_FLUSH) - 4;
+      assertTrue(next > 0 && next < 512);
+      assertArrayEquals(tail, decoder.decode(Arrays.copyOf(buffer, next), tail.length));
+    } finally { encoder.end(); }
   }
 
   @Test public void multiChunkFramesAndPlainFallbackRoundTripOnBothEndpoints() throws Exception {

@@ -20,6 +20,8 @@ public final class PerMessageDeflate {
   public static final String PARAMETERS = "permessage-deflate; client_no_context_takeover; server_no_context_takeover";
   // Restore the sync flush, then terminate the independent stream with an empty final block.
   private static final byte[] END = {0, 0, -1, -1, 1, 0, 0, -1, -1};
+  private static final int REPLAY_THRESHOLD = 1048576;
+  private static final int STREAM_RATIO = 32;
 
   private PerMessageDeflate() {}
 
@@ -158,18 +160,32 @@ public final class PerMessageDeflate {
     byte[] decode(DataInputStream input, int length, int max) throws IOException, TioDecodeException {
       if (!takeover || inflater.finished()) inflater.reset();
       byte[] block = ByteArrayPool.BLOCKS.acquire();
+      byte[] replay = null;
+      int size;
       try (Chunks out = new Chunks()) {
-        while (length > 0) {
-          int n = Math.min(block.length, length);
+        // A stream costs an extra wire copy. Avoid replaying mixed messages with a repetitive prefix.
+        long retain = Math.max(REPLAY_THRESHOLD, (long) STREAM_RATIO * length);
+        if (!takeover && length <= REPLAY_THRESHOLD && max > retain) out.retain = retain;
+        int offset = 0;
+        while (offset < length) {
+          int n = Math.min(block.length, length - offset);
           input.readFully(block, 0, n);
           inflatePart(inflater, block, n, out, max);
-          length -= n;
+          // Only keep compressed bytes if the first block alone already covers their cost.
+          if (offset == 0 && out.retain != Long.MAX_VALUE) {
+            if (out.size >= Math.max(length, STREAM_RATIO * n)) replay = new byte[length];
+            else out.retain = Long.MAX_VALUE;
+          }
+          if (replay != null) System.arraycopy(block, 0, replay, offset, n);
+          offset += n;
         }
         finish(inflater, out, max, takeover);
-        return out.toArray();
+        if (!out.counting) return out.toArray();
+        size = out.size;
       } finally {
         ByteArrayPool.BLOCKS.release(block);
       }
+      return inflateExact(inflater, replay, size);
     }
 
     @Override public void close() { inflater.end(); }
@@ -202,7 +218,7 @@ public final class PerMessageDeflate {
     try (Chunks out = new Chunks()) {
       // Only independent, replayable input can trade a second pass for a smaller peak.
       // Keep one pass for small messages and expansion below 8:1.
-      if (input != null && !takeover) out.retain = Math.max(1048576L, 8L * input.length);
+      if (input != null && !takeover) out.retain = Math.max(REPLAY_THRESHOLD, 8L * input.length);
       if (blocks == null) inflatePart(inflater, input, input.length, out, max);
       else for (int i = 0; i < blocks.size(); i++) {
         // Don't keep compressed input alive while growing and joining the inflated output.
@@ -213,6 +229,10 @@ public final class PerMessageDeflate {
       if (!out.counting) return out.toArray();
       length = out.size;
     }
+    return inflateExact(inflater, input, length);
+  }
+
+  private static byte[] inflateExact(Inflater inflater, byte[] input, int length) throws TioDecodeException {
     // The first pass validated the stream and enforced max. Inflate straight into the owned result.
     inflater.reset();
     try (Chunks out = new Chunks()) {
