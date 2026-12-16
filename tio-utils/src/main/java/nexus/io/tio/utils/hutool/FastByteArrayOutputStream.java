@@ -33,6 +33,11 @@ public class FastByteArrayOutputStream extends OutputStream {
     buffer.append(b, off, len);
   }
 
+  /** Retains the whole array without copying. The caller must not modify or recycle it until reset. */
+  public void writeShared(byte[] bytes) {
+    buffer.appendShared(bytes);
+  }
+
   @Override
   public void write(int b) {
     buffer.append((byte) b);

@@ -56,7 +56,7 @@ public class CompressionBufferBoundaryTest {
 
   @Test
   public void truncatedGzipTerminatesWithAnIoCause() throws Exception {
-    String java = new File(System.getProperty("java.home"), "bin/java.exe").getAbsolutePath();
+    String java = new File(System.getProperty("java.home"), File.separatorChar == '\\' ? "bin/java.exe" : "bin/java").getAbsolutePath();
     Process process = new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"),
         getClass().getName()).redirectErrorStream(true).start();
     try {

@@ -141,8 +141,7 @@ public class WebsocketServerAioHandler implements ServerAioHandler {
   private WebSocketResponse h(WebSocketRequest websocketPacket, byte[] bytes, Opcode opcode, ChannelContext channelContext) throws Exception {
     WebSocketResponse wsResponse = null;
     if (opcode == Opcode.TEXT) {
-      String text = websocketPacket.getWsBodyText();
-      Object retObj = wsMsgHandler.onText(websocketPacket, text, channelContext);
+      Object retObj = wsMsgHandler.onTextFrame(websocketPacket, channelContext);
       String methodName = "onText";
       wsResponse = processRetObj(retObj, methodName, channelContext);
       return wsResponse;

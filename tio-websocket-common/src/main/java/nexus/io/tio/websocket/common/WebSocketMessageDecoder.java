@@ -4,7 +4,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.function.BiConsumer;
 import nexus.io.tio.core.ChannelContext;
@@ -37,12 +36,7 @@ public final class WebSocketMessageDecoder {
     int start = buffer.position();
     WebSocketRequest frame = new WebSocketRequest();
     WebSocketRequest packet = decode(buffer, context, max, frame);
-    if (packet != null) {
-      if (packet.isWsEof() && packet.getWsOpcode() == Opcode.TEXT) {
-        packet.setWsBodyText(new String(packet.getBody(), StandardCharsets.UTF_8));
-      }
-      return packet;
-    }
+    if (packet != null) return packet;
     // frame() has validated and consumed the header, but not the mask or payload.
     if (frame.getWsBodyLength() >= 1048576 && frame.isWsEof() && frame.getWsOpcode() == Opcode.TEXT
         && context.getAttribute(PARTS) == null && context.decodeTask != null) {
@@ -116,7 +110,6 @@ public final class WebSocketMessageDecoder {
         frame.setBody(body);
         frame.setWsBodyLength(body.length);
       }
-      frame.setWsBodyText(new String(body, StandardCharsets.UTF_8));
       return frame;
     }
   }

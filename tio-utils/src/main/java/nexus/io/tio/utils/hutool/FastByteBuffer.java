@@ -250,10 +250,12 @@ public class FastByteBuffer {
 	 */
 	private void needNewBuffer(int newSize) {
 		int delta = newSize - size;
-		int newBufferSize = Math.max(minChunkLen, delta);
+		addBuffer(new byte[Math.max(minChunkLen, delta)]);
+	}
 
+	private void addBuffer(byte[] next) {
 		currentBufferIndex++;
-		currentBuffer = new byte[newBufferSize];
+		currentBuffer = next;
 		offset = 0;
 
 		// add buffer
@@ -265,6 +267,18 @@ public class FastByteBuffer {
 		}
 		buffers[currentBufferIndex] = currentBuffer;
 		buffersCount++;
+	}
+
+	void appendShared(byte[] bytes) {
+		if (bytes.length == 0) return;
+		int newSize = Math.addExact(size, bytes.length);
+		// Every non-final segment must be full. Seal only the unfinished tail.
+		if (currentBuffer != null && offset < currentBuffer.length) {
+			buffers[currentBufferIndex] = Arrays.copyOf(currentBuffer, offset);
+		}
+		addBuffer(bytes);
+		offset = bytes.length;
+		size = newSize;
 	}
 
 	/**

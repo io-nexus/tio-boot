@@ -1,6 +1,7 @@
 package nexus.io.tio.websocket.common;
 
 import java.io.UnsupportedEncodingException;
+import java.nio.charset.StandardCharsets;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,6 +15,16 @@ public class WebSocketRequest extends WebSocketPacket {
 	private static final Logger log = LoggerFactory.getLogger(WebSocketRequest.class);
 
 	private static final long serialVersionUID = -3361865570708714596L;
+
+	@Override
+	public String getWsBodyText() {
+		String text = super.getWsBodyText();
+		if (text == null && isWsEof() && getWsOpcode() == Opcode.TEXT && getBody() != null) {
+			text = new String(getBody(), StandardCharsets.UTF_8);
+			setWsBodyText(text);
+		}
+		return text;
+	}
 
 	public static WebSocketRequest fromText(String text, String charset) {
 		WebSocketRequest wsRequest = new WebSocketRequest();

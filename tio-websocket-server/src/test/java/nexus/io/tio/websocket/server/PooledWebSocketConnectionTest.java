@@ -207,7 +207,8 @@ public class PooledWebSocketConnectionTest {
     ServerTioConfig config = new ServerTioConfig("large-text");
     java.util.List<WebSocketRequest> frames = new java.util.ArrayList<>();
     config.setServerAioHandler(new WebsocketServerAioHandler(ws, new Echo() {
-      public Object onText(WebSocketRequest r, String s, ChannelContext x) { frames.add(r); return null; }
+      public Object onTextFrame(WebSocketRequest r, ChannelContext x) { frames.add(r); return null; }
+      public Object onText(WebSocketRequest r, String s, ChannelContext x) { fail("unexpected eager text"); return null; }
     }));
     config.init();
     ServerChannelContext context = new ServerChannelContext(config);
@@ -242,8 +243,13 @@ public class PooledWebSocketConnectionTest {
       if (offset > 16384 && offset < firstSize) assertNull(field.get(context.decodeTask));
     }
     assertEquals(2, frames.size());
+    java.lang.reflect.Field decoded = WebSocketPacket.class.getDeclaredField("wsBodyText");
+    decoded.setAccessible(true);
+    assertNull(decoded.get(frames.get(0)));
+    assertNull(decoded.get(frames.get(1)));
     assertArrayEquals(text, frames.get(0).getBody());
     assertEquals(new String(text, StandardCharsets.UTF_8), frames.get(0).getWsBodyText());
+    assertSame(frames.get(0).getWsBodyText(), frames.get(0).getWsBodyText());
     assertEquals(firstSize, frames.get(0).getByteCount());
     assertEquals("z", frames.get(1).getWsBodyText());
     assertEquals(bytes.length - firstSize, frames.get(1).getByteCount());

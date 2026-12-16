@@ -5,6 +5,37 @@ import org.testng.annotations.Test;
 
 public class BufferAppendBoundaryTest {
   @Test
+  public void sharedSegmentsSealOnlyTheTailAndSurviveFurtherWrites() throws Exception {
+    FastByteBuffer buffer = new FastByteBuffer(8);
+    byte[] payload = {2, 3, 4};
+    buffer.append((byte) 1);
+    buffer.appendShared(new byte[0]);
+    assertEquals(0, buffer.index());
+    buffer.appendShared(payload);
+    assertSame(payload, buffer.array(1));
+    buffer.appendShared(payload);
+    buffer.append((byte) 5);
+    assertArrayEquals(new byte[]{1, 2, 3, 4, 2, 3, 4, 5}, buffer.toArray());
+    assertArrayEquals(new byte[]{4, 2, 3}, buffer.toArray(3, 3));
+    buffer.reset();
+    assertNull(buffer.array(1));
+    assertNull(buffer.array(2));
+
+    FastByteArrayOutputStream shared = new FastByteArrayOutputStream();
+    FastByteArrayOutputStream copied = new FastByteArrayOutputStream();
+    for (int i = 0; i < 20; i++) {
+      shared.writeShared(payload);
+      shared.write(i);
+      copied.write(payload);
+      copied.write(i);
+    }
+    assertTrue(copied.contentEquals(shared));
+    assertArrayEquals(new byte[]{2, 3, 4}, payload);
+    shared.reset();
+    assertEquals(0, shared.size());
+  }
+
+  @Test
   public void comparesOnlyWrittenBytesAcrossDifferentChunkBoundaries() throws Exception {
     FastByteArrayOutputStream a = new FastByteArrayOutputStream(3);
     FastByteArrayOutputStream b = new FastByteArrayOutputStream(5);

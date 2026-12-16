@@ -68,4 +68,9 @@ public interface IWebSocketHandler {
    * @author tanyaowu
    */
   Object onText(WebSocketRequest wsRequest, String text, ChannelContext channelContext) throws Exception;
+
+  /** Complete TEXT message. Override to consume the read-only UTF-8 body without decoding a String. */
+  default Object onTextFrame(WebSocketRequest wsRequest, ChannelContext channelContext) throws Exception {
+    return onText(wsRequest, wsRequest.getWsBodyText(), channelContext);
+  }
 }

@@ -150,6 +150,15 @@ public class TioBootWebSocketDispatcher implements IWebSocketHandler {
    */
   @Override
   public Object onText(WebSocketRequest wsRequest, String text, ChannelContext channelContext) throws Exception {
+    return dispatchText(wsRequest, text, channelContext);
+  }
+
+  @Override
+  public Object onTextFrame(WebSocketRequest wsRequest, ChannelContext channelContext) throws Exception {
+    return dispatchText(wsRequest, null, channelContext);
+  }
+
+  private Object dispatchText(WebSocketRequest wsRequest, String text, ChannelContext channelContext) throws Exception {
     WebSocketSessionContext wsSessionContext = (WebSocketSessionContext) channelContext.get();
     HttpRequest httpRequest = wsSessionContext.getHandshakeRequest();
     String path = httpRequest.getRequestLine().path;
@@ -162,7 +171,7 @@ public class TioBootWebSocketDispatcher implements IWebSocketHandler {
     IWebSocketHandler handler = webSocketRouter.find(path);
     Object packet = null;
     try {
-      packet = handler.onText(wsRequest, text, channelContext);
+      packet = text == null ? handler.onTextFrame(wsRequest, channelContext) : handler.onText(wsRequest, text, channelContext);
     } catch (Exception e) {
       StringBuilder sb = new StringBuilder();
       sb.append(SysConst.CRLF).append("Remote Address: ").append(httpRequest.getClientIp());
@@ -172,7 +181,7 @@ public class TioBootWebSocketDispatcher implements IWebSocketHandler {
       TioBootExceptionHandler exceptionHandler = TioBootServer.me().getExceptionHandler();
 
       if (exceptionHandler != null) {
-        exceptionHandler.wsTextHandler(wsRequest, text, channelContext, httpRequest, e);
+        exceptionHandler.wsTextHandler(wsRequest, text == null ? wsRequest.getWsBodyText() : text, channelContext, httpRequest, e);
       }
     }
 
