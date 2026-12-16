@@ -1,5 +1,8 @@
 package nexus.io.tio.utils.json;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.Writer;
 import java.lang.reflect.Type;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +37,14 @@ public class JsonUtils {
 
   public static byte[] toJsonBytes(Object object) {
     return Json.getJson().toJsonBytes(object);
+  }
+
+  public static void writeJson(Object object, Writer out) throws IOException {
+    Json.getJson().writeJson(object, out);
+  }
+
+  public static void writeJson(Object object, OutputStream out) throws IOException {
+    Json.getJson().writeJson(object, out);
   }
 
   public static <T> T parse(String body, Class<T> type) {

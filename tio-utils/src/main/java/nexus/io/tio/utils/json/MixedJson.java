@@ -1,5 +1,7 @@
 package nexus.io.tio.utils.json;
 
+import java.io.IOException;
+import java.io.Writer;
 import java.lang.reflect.Type;
 import java.util.List;
 import java.util.Map;
@@ -49,6 +51,11 @@ public class MixedJson extends Json {
   @Override
   public String[] toJsonParts(Object object, boolean longToString) {
     return (skipNullValueField ? getSkipNullTioJson() : getTioJson()).toJsonParts(object, longToString);
+  }
+
+  @Override
+  public void writeJson(Object object, Writer out) throws IOException {
+    (skipNullValueField ? getSkipNullTioJson() : getTioJson()).writeJson(object, out);
   }
 
   public <T> T parse(String jsonString, Class<T> type) {

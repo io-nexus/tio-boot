@@ -1,7 +1,13 @@
 package nexus.io.tio.utils.json;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.io.Writer;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharsetEncoder;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.text.SimpleDateFormat;
@@ -12,9 +18,9 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.stream.IntStream;
 
 import nexus.io.tio.utils.date.TioTimeUtils;
+import nexus.io.tio.utils.encoder.Utf8Utils;
 
 /**
  * JsonResult 用于存放 json 生成结果，结合 ThreadLocal 进行资源重用
@@ -33,6 +39,9 @@ public class JsonResult {
   StringBuilder sb = new StringBuilder();
   private ArrayList<String> parts;
   private int prefixLength;
+  private static final int WINDOW = 8192;
+  Writer writer;
+  private char[] window;
 
   String datePattern;
   String timestampPattern;
@@ -61,6 +70,8 @@ public class JsonResult {
     inUse = false;
     parts = null;
     prefixLength = 0;
+    writer = null;
+    window = null;
 
     // 释放空间占用过大的缓存
     if (sb.capacity() > TioJsonKit.maxBufferSize) {
@@ -83,15 +94,36 @@ public class JsonResult {
   }
 
   public byte[] toBytes() {
-    IntStream intStream = parts == null ? sb.chars() : IntStream.concat(parts.stream().flatMapToInt(String::chars), sb.chars());
-    try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
-      intStream.forEach(c -> {
-        baos.write(c);
-      });
-      return baos.toByteArray();
-    } catch (IOException e) {
-      throw new RuntimeException(e);
+    if (parts == null && sb.length() < WINDOW) return sb.toString().getBytes(StandardCharsets.UTF_8);
+    // Part boundaries never split a surrogate pair. Encode into one exact-sized array.
+    long bytes = Utf8Utils.length(sb);
+    if (parts != null) for (String part : parts) bytes += Utf8Utils.length(part);
+    ByteBuffer out = ByteBuffer.allocate(Math.toIntExact(bytes));
+    CharsetEncoder encoder = StandardCharsets.UTF_8.newEncoder().onMalformedInput(CodingErrorAction.REPLACE);
+    if (parts != null) {
+      for (String part : parts) encoder.reset().encode(CharBuffer.wrap(part), out, true);
     }
+    encoder.reset().encode(CharBuffer.wrap(sb), out, true);
+    return out.array();
+  }
+
+  // TioToJson callbacks cannot throw checked exceptions. TioJson.writeJson unwraps at the API boundary.
+  void drain() {
+    int length = sb.length();
+    if (length == 0) return;
+    if (window == null) window = new char[Math.min(WINDOW, length)];
+    try {
+      for (int i = 0; i < length;) {
+        int n = Math.min(window.length, length - i);
+        sb.getChars(i, i + n, window, 0);
+        writer.write(window, 0, n);
+        i += n;
+      }
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+    prefixLength += length;
+    sb.setLength(0);
   }
 
   public int length() {
@@ -100,6 +132,7 @@ public class JsonResult {
 
   public void addChar(char ch) {
     sb.append(ch);
+    if (writer != null && sb.length() >= WINDOW) drain();
   }
 
   public void addNull() {
@@ -108,6 +141,17 @@ public class JsonResult {
   }
 
   public void addStr(String str) {
+    if (writer != null && str.length() >= WINDOW) {
+      sb.append('"');
+      for (int start = 0; start < str.length();) {
+        int end = start + Math.min(WINDOW, str.length() - start);
+        TioJsonKit.escapeRange(str, start, end, sb);
+        drain();
+        start = end;
+      }
+      sb.append('"');
+      return;
+    }
     if (str.length() < 1048576) {
       TioJsonKit.escape(str, sb);
       return;
@@ -138,7 +182,22 @@ public class JsonResult {
   }
 
   public void addStrNoEscape(String str) {
-    sb.append('\"').append(str).append('\"');
+    sb.append('"');
+    appendRaw(str);
+    sb.append('"');
+  }
+
+  private void appendRaw(String str) {
+    if (writer == null || str == null || str.length() < WINDOW) {
+      sb.append(str);
+      return;
+    }
+    for (int start = 0; start < str.length();) {
+      int end = start + Math.min(WINDOW, str.length() - start);
+      sb.append(str, start, end);
+      drain();
+      start = end;
+    }
   }
 
   public void addInt(int i) {
@@ -147,7 +206,7 @@ public class JsonResult {
 
   public void addLong(long l) {
     if (longToString) {
-      sb.append("\"" + l + "\"");
+      sb.append('"').append(l).append('"');
     } else {
       sb.append(l);
     }
@@ -163,7 +222,7 @@ public class JsonResult {
   }
 
   public void addNumber(Number n) {
-    sb.append(n.toString());
+    appendRaw(n.toString());
   }
 
   public void addBoolean(boolean b) {
@@ -171,7 +230,7 @@ public class JsonResult {
   }
 
   public void addEnum(@SuppressWarnings("rawtypes") Enum en) {
-    sb.append('\"').append(en.toString()).append('\"');
+    addStrNoEscape(en.toString());
   }
 
   public String getDatePattern() {
@@ -234,11 +293,11 @@ public class JsonResult {
   }
 
   public void addMapKey(Object value) {
-    TioJsonKit.escape(String.valueOf(value), sb);
+    addStr(String.valueOf(value));
   }
 
   public void addUnknown(Object obj) {
-    TioJsonKit.escape(obj.toString(), sb);
+    addStr(obj.toString());
   }
 
 }

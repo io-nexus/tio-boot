@@ -1,6 +1,11 @@
 package nexus.io.tio.utils.json;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
 import java.lang.reflect.Type;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -249,6 +254,21 @@ public abstract class Json {
   }
 
   public abstract byte[] toJsonBytes(Object object);
+
+  /** Write the same text as toJson without flushing or closing the caller's writer. */
+  public void writeJson(Object object, Writer out) throws IOException {
+    out.write(toJson(object));
+  }
+
+  /** Finish UTF-8 encoding, leaving the caller's stream open and unflushed. */
+  public void writeJson(Object object, OutputStream out) throws IOException {
+    Writer writer = new OutputStreamWriter(new OutputStream() {
+      @Override public void write(int b) throws IOException { out.write(b); }
+      @Override public void write(byte[] b, int off, int len) throws IOException { out.write(b, off, len); }
+    }, StandardCharsets.UTF_8);
+    writeJson(object, writer);
+    writer.close();
+  }
 
   public abstract Object parse(String stringValue);
 

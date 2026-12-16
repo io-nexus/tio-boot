@@ -2,6 +2,7 @@ package nexus.io.tio.utils.json;
 
 import static org.junit.Assert.*;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -45,9 +46,7 @@ public class TioJsonKitTest {
     String expected = "[\"" + field + "\",\"" + field + "\"]";
     assertEquals(expected.length(), result.length());
     assertEquals(expected, result.toString());
-    byte[] bytes = result.toBytes();
-    assertEquals(expected.length(), bytes.length);
-    for (int i = 0; i < bytes.length; i++) assertEquals((byte) expected.charAt(i), bytes[i]);
+    assertArrayEquals(expected.getBytes(StandardCharsets.UTF_8), result.toBytes());
     assertEquals(expected, result.toString());
     result.clear();
     assertEquals(0, result.length());

@@ -1,8 +1,12 @@
 package nexus.io.tio.utils.json;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.io.Writer;
 import java.lang.reflect.Type;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 
 import nexus.io.model.type.TioTypeReference;
@@ -45,28 +49,21 @@ public class TioJson extends Json {
   }
 
   @Override
-  @SuppressWarnings({ "rawtypes", "unchecked" })
   public byte[] toJsonBytes(Object object) {
+    return object == null ? null : serialize(object, Json.isLongToString(), null, JsonResult::toBytes);
+  }
+
+  @Override
+  public void writeJson(Object object, Writer out) throws IOException {
+    Objects.requireNonNull(out, "out");
     if (object == null) {
-      return null;
+      out.write("null");
+      return;
     }
-
-    JsonResult ret = TL.get();
     try {
-
-      // 重入型转换场景，需要新建对象使用
-      if (ret.isInUse()) {
-        ret = new JsonResult();
-      }
-
-      // 优先使用对象级的属性 datePattern, 然后才是全局性的 defaultDatePattern
-      String dp = datePattern != null ? datePattern : getDefaultDatePattern();
-      ret.init(dp, getTimestampPattern(), Json.isLongToString());
-      TioToJson toJson = kit.getToJson(object, skipNullValueField);
-      toJson.toJson(object, convertDepth, ret);
-      return ret.toBytes();
-    } finally {
-      ret.clear();
+      serialize(object, Json.isLongToString(), out, ret -> { ret.drain(); return null; });
+    } catch (UncheckedIOException e) {
+      throw e.getCause();
     }
   }
 
@@ -82,16 +79,16 @@ public class TioJson extends Json {
    */
   @Override
   public String toJson(Object object, boolean longToString) {
-    return object == null ? "null" : serialize(object, longToString, JsonResult::toString);
+    return object == null ? "null" : serialize(object, longToString, null, JsonResult::toString);
   }
 
   @Override
   public String[] toJsonParts(Object object, boolean longToString) {
-    return object == null ? new String[]{"null"} : serialize(object, longToString, JsonResult::toParts);
+    return object == null ? new String[]{"null"} : serialize(object, longToString, null, JsonResult::toParts);
   }
 
   @SuppressWarnings({ "rawtypes", "unchecked" })
-  private <T> T serialize(Object object, boolean longToString, Function<JsonResult, T> finish) {
+  private <T> T serialize(Object object, boolean longToString, Writer out, Function<JsonResult, T> finish) {
     JsonResult ret = TL.get();
     try {
 
@@ -103,6 +100,7 @@ public class TioJson extends Json {
       // 优先使用对象级的属性 datePattern, 然后才是全局性的 defaultDatePattern
       String dp = datePattern != null ? datePattern : getDefaultDatePattern();
       ret.init(dp, getTimestampPattern(), longToString);
+      ret.writer = out;
 
       TioToJson toJson = kit.getToJson(object, skipNullValueField);
 

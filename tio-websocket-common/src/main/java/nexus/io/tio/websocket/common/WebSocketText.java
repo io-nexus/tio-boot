@@ -9,6 +9,8 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.zip.Deflater;
 
+import nexus.io.tio.utils.encoder.Utf8Utils;
+
 /** A queued text message with an exact byte budget, without a second full UTF-8 copy. */
 public final class WebSocketText {
   private final String[] parts;
@@ -33,20 +35,8 @@ public final class WebSocketText {
   private WebSocketText(String[] parts) {
     this.parts = parts;
     long bytes = 0;
-    for (String text : parts) bytes += utf8Length(text);
+    for (String text : parts) bytes += Utf8Utils.length(text);
     length = Math.toIntExact(bytes);
-  }
-
-  private static long utf8Length(String text) {
-    long bytes = 0;
-    for (int i = 0; i < text.length();) {
-      int cp = text.codePointAt(i);
-      i += Character.charCount(cp);
-      // Match String.getBytes(UTF_8): an unpaired surrogate becomes one '?'.
-      if (cp < 128 || (cp >= 0xd800 && cp <= 0xdfff)) bytes++;
-      else bytes += cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
-    }
-    return bytes;
   }
 
   public int byteLength() { return length; }
