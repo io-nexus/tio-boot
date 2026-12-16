@@ -31,7 +31,7 @@
     <commons-lang3.version>3.12.0</commons-lang3.version>
     <commons-codec.version>1.15</commons-codec.version>
     <commons-compress.version>1.20</commons-compress.version>
-    <fastjson.version>2.0.43</fastjson.version>
+    <fastjson.version>2.0.66</fastjson.version>
     <testng.version>7.4.0</testng.version>
     <hutool.version>5.7.3</hutool.version>
     <protobuf-java.version>3.12.2</protobuf-java.version>
