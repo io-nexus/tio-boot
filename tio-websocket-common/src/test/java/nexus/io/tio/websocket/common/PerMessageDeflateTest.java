@@ -57,6 +57,36 @@ public class PerMessageDeflateTest {
     assertEquals(Opcode.PING, WebSocketMessageDecoder.decode(wire, context, max, new WebSocketPacket()).getWsOpcode());
   }
 
+  @Test public void clientUsesScratchForShortCompressedMessagesWithoutPublishingIt() throws Exception {
+    WebSocketMessageDecoder.ClientReader reader = new WebSocketMessageDecoder.ClientReader();
+    try (PerMessageDeflate.ClientDecoder decoder = new PerMessageDeflate.ClientDecoder(PerMessageDeflate.PARAMETERS)) {
+      byte[] previous = null;
+      for (int size : new int[]{512, 1500, 1048576 + 8193, 190}) {
+        byte[] body = new byte[size];
+        if (size == 1500) new Random(27).nextBytes(body);
+        Arrays.fill(body, size == 1500 ? 700 : 0, size, (byte) 'z');
+        byte[] data = compressed(body);
+        int header = data.length < 126 ? 2 : 4;
+        ByteBuffer wire = ByteBuffer.allocate(header + data.length + 2);
+        WebSocketEncoder.header(wire, Opcode.TEXT, 0xc0, data.length, false);
+        wire.put(data).put((byte) 0x89).put((byte) 0);
+        DataInputStream input = new DataInputStream(new ByteArrayInputStream(wire.array()) {
+          @Override public int read(byte[] bytes, int offset, int length) {
+            if (pos >= header && pos < header + data.length) assertEquals(data.length <= 512 ? 512 : 8192, bytes.length);
+            return super.read(bytes, offset, Math.min(7, length));
+          }
+        });
+        byte[] result = reader.read(input, size * 2, decoder).getBody();
+        assertArrayEquals(body, result);
+        assertEquals(Opcode.PING, reader.read(input, size * 2, decoder).getWsOpcode());
+        if (previous == null) previous = result;
+        assertEquals('z', previous[0]);
+        assertThrows(EOFException.class, () -> reader.read(new DataInputStream(
+            new ByteArrayInputStream(wire.array(), 0, header + data.length - 1)), size * 2, decoder));
+      }
+    }
+  }
+
   @Test public void clientReadsCompressedInputInBoundedBlocksAndLeavesTheNextFrame() throws Exception {
     byte[] body = new byte[130000];
     new Random(127).nextBytes(body);

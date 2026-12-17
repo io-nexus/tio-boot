@@ -27,7 +27,7 @@ public final class SseFrameReader implements Closeable {
 
   /** Returns one owned frame including its LF or CRLF blank line, or a final unterminated frame before null. */
   public byte[] nextFrame() throws IOException {
-    return nextFrame(null);
+    return nextFrame(null, false);
   }
 
   /** An owned HTTP chunk. Inspect only the SSE range and never modify the wire bytes after sending. */
@@ -35,20 +35,33 @@ public final class SseFrameReader implements Closeable {
     private byte[] wire;
     private int offset;
     private int length;
+    private int count = 1;
+    private int[] lengths;
 
     private Chunk() {}
     public byte[] wire() { return wire; }
     public int offset() { return offset; }
     public int length() { return length; }
+    public int frameCount() { return count; }
+    public int frameLength(int index) {
+      if (index < 0 || index >= count) throw new IndexOutOfBoundsException();
+      return lengths == null ? length : lengths[index];
+    }
   }
 
   /** Assemble the event directly into its HTTP chunk, without a separate frame-sized array. */
   public Chunk nextChunk() throws IOException {
     Chunk chunk = new Chunk();
-    return nextFrame(chunk) == null ? null : chunk;
+    return nextFrame(chunk, false) == null ? null : chunk;
   }
 
-  private byte[] nextFrame(Chunk chunk) throws IOException {
+  /** Include up to 32 complete events already buffered, never reading ahead to fill a batch. */
+  public Chunk nextBatch() throws IOException {
+    Chunk chunk = new Chunk();
+    return nextFrame(chunk, true) == null ? null : chunk;
+  }
+
+  private byte[] nextFrame(Chunk chunk, boolean batch) throws IOException {
     int cursor = start;
     boolean blank = true;
     ArrayList<byte[]> blocks = null;
@@ -58,7 +71,10 @@ public final class SseFrameReader implements Closeable {
         byte value = buffer[cursor++];
         if (cursor - start > maximum - prefix) throw new IOException("SSE event exceeds the configured limit");
         if (value == '\n') {
-          if (blank) return frame(blocks, cursor, chunk);
+          if (blank) {
+            if (batch && blocks == null) cursor = bufferedEnd(chunk, cursor);
+            return frame(blocks, cursor, chunk);
+          }
           blank = true;
         } else if (value != '\r') {
           blank = false;
@@ -91,6 +107,27 @@ public final class SseFrameReader implements Closeable {
       end += count;
     }
     return null;
+  }
+
+  private int bufferedEnd(Chunk chunk, int last) {
+    boolean blank = true;
+    for (int i = last; i < end && i - last < maximum; i++) {
+      if (buffer[i] == '\n') {
+        if (blank) {
+          if (chunk.lengths == null) {
+            chunk.lengths = new int[32];
+            chunk.lengths[0] = last - start;
+          }
+          chunk.lengths[chunk.count++] = i + 1 - last;
+          last = i + 1;
+          if (chunk.count == chunk.lengths.length) break;
+        }
+        blank = true;
+      } else if (buffer[i] != '\r') {
+        blank = false;
+      }
+    }
+    return last;
   }
 
   private byte[] frame(ArrayList<byte[]> blocks, int cursor, Chunk chunk) {

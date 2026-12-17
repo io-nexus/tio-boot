@@ -177,7 +177,7 @@ public final class WebSocketMessageDecoder {
         WebSocketServerDecoder.readHeader(header, decoder != null, max, parts == null ? 0 : parts.size(), packet);
         int length = (int) packet.getWsBodyLength();
         boolean compressed = (bytes[0] & 0x40) != 0;
-        if (compressed && packet.isWsEof() && parts == null && length >= 8192) {
+        if (compressed && packet.isWsEof() && parts == null) {
           packet.setBody(decoder.decode(input, length, max));
           packet.setWsBodyLength(packet.getBody().length);
           return packet;

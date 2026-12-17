@@ -3,6 +3,7 @@ package nexus.io.tio.websocket.common;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -159,7 +160,8 @@ public final class PerMessageDeflate {
     // ClientReader validated the wire length. Drain each block before reusing it for the next read.
     byte[] decode(DataInputStream input, int length, int max) throws IOException, TioDecodeException {
       if (!takeover || inflater.finished()) inflater.reset();
-      byte[] block = ByteArrayPool.BLOCKS.acquire();
+      ByteArrayPool pool = length <= Chunks.SMALL.size() ? Chunks.SMALL : ByteArrayPool.BLOCKS;
+      byte[] block = pool.acquire();
       byte[] replay = null;
       int size;
       try (Chunks out = new Chunks()) {
@@ -172,7 +174,7 @@ public final class PerMessageDeflate {
           input.readFully(block, 0, n);
           inflatePart(inflater, block, n, out, max);
           // Only keep compressed bytes if the first block alone already covers their cost.
-          if (offset == 0 && out.retain != Long.MAX_VALUE) {
+          if (offset == 0 && n < length && out.retain != Long.MAX_VALUE) {
             if (out.size >= Math.max(length, STREAM_RATIO * n)) replay = new byte[length];
             else out.retain = Long.MAX_VALUE;
           }
@@ -181,9 +183,11 @@ public final class PerMessageDeflate {
         }
         finish(inflater, out, max, takeover);
         if (!out.counting) return out.toArray();
+        // Single-block input is still intact. Copy only if a second pass is actually needed.
+        if (length <= block.length) replay = Arrays.copyOf(block, length);
         size = out.size;
       } finally {
-        ByteArrayPool.BLOCKS.release(block);
+        pool.release(block);
       }
       return inflateExact(inflater, replay, null, size);
     }

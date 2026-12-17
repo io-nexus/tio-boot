@@ -8,6 +8,43 @@ import java.util.Arrays;
 import org.junit.Test;
 
 public class SseFrameReaderTest {
+  @Test public void batchStopsAtPartialFrameWithoutReadingAheadAndPreservesRanges() throws Exception {
+    String first = "data: 中\n\n", second = ": ping\r\n\r\n", tail = "data: tail";
+    ByteArrayInputStream source = new ByteArrayInputStream((first + second + tail).getBytes(UTF_8)) {
+      @Override public int read(byte[] bytes, int offset, int length) {
+        if (available() == 0) throw new AssertionError("Unexpected read ahead");
+        return super.read(bytes, offset, length);
+      }
+    };
+    try (SseFrameReader reader = new SseFrameReader(source, 12)) {
+      SseFrameReader.Chunk batch = reader.nextBatch();
+      assertEquals(2, batch.frameCount());
+      assertEquals(first.getBytes(UTF_8).length, batch.frameLength(0));
+      assertEquals(second.length(), batch.frameLength(1));
+      assertEquals(Integer.toHexString(batch.length()) + "\r\n" + first + second + "\r\n", new String(batch.wire(), UTF_8));
+    }
+  }
+
+  @Test public void batchLimitsEachFrameAndLeavesOversizeOrIncompleteInputForNextCall() throws Exception {
+    String wire = String.join("", java.util.Collections.nCopies(35, "a\n\n")) + "last";
+    for (int limit : new int[] { 3, 4 }) {
+      try (SseFrameReader reader = new SseFrameReader(new ByteArrayInputStream(wire.getBytes(UTF_8)), limit)) {
+        SseFrameReader.Chunk saved = reader.nextBatch();
+        assertEquals(32, saved.frameCount());
+        assertEquals(96, saved.length());
+        assertEquals(3, reader.nextBatch().frameCount());
+        if (limit == 3) {
+          try { reader.nextBatch(); fail("Expected frame limit"); }
+          catch (IOException expected) { assertTrue(expected.getMessage().contains("limit")); }
+        } else {
+          assertEquals("4\r\nlast\r\n", new String(reader.nextBatch().wire(), UTF_8));
+          assertNull(reader.nextBatch());
+        }
+        assertEquals(wire.substring(0, 96), new String(saved.wire(), saved.offset(), saved.length(), UTF_8));
+      }
+    }
+  }
+
   @Test public void finalChunkSurvivesReaderReuseAndRepeatedEof() throws Exception {
     byte[] frame = "data: last".getBytes(UTF_8);
     SseFrameReader.Chunk saved;
