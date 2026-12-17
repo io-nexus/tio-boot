@@ -187,6 +187,36 @@ public class PerMessageDeflateTest {
     assertTrue(broken.isEmpty());
   }
 
+  @Test public void serverReplaysABurstInTheTailButNotAnOrdinarySequenceOfBlocks() throws Exception {
+    byte[] prefix = new byte[1200000];
+    new Random(47).nextBytes(prefix);
+    for (boolean burst : new boolean[]{false, true}) {
+      byte[] body = Arrays.copyOf(prefix, 5 * 1048576);
+      if (!burst) {
+        new Random(31).nextBytes(body);
+        for (int i = 0; i < body.length; i++) body[i] &= 3;
+      }
+      WebSocketPacket packet = new WebSocketPacket();
+      packet.setBody(body);
+      byte[] wire = WebSocketEncoder.encode(packet, false, true, ByteBuffer::allocate).array();
+      assertEquals(0xc2, wire[0] & 255);
+      assertTrue(wire.length > 1048576 && wire.length * 8 < 32 * 1048576);
+      int[] replays = {0};
+      ArrayList<byte[]> blocks = new ArrayList<byte[]>() {
+        @Override public byte[] set(int index, byte[] value) {
+          if (index == 0 && value == null) replays[0]++;
+          return super.set(index, value);
+        }
+      };
+      for (int i = 10; i < wire.length; i += 65536) {
+        blocks.add(Arrays.copyOfRange(wire, i, Math.min(wire.length, i + 65536)));
+      }
+      assertArrayEquals(body, PerMessageDeflate.decompress(blocks, 32 * 1048576));
+      assertEquals(burst ? 1 : 0, replays[0]);
+      assertTrue(blocks.isEmpty());
+    }
+  }
+
   @Test public void highExpansionPreservesTheExactLimitAndIndependentClientState() throws Exception {
     byte[] original = new byte[1048576 + 8193];
     Arrays.fill(original, (byte) 'z');

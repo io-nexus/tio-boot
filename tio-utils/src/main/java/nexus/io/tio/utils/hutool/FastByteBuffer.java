@@ -249,8 +249,15 @@ public class FastByteBuffer {
 	 * @param newSize 理想缓冲区字节数
 	 */
 	private void needNewBuffer(int newSize) {
-		int delta = newSize - size;
-		addBuffer(new byte[Math.max(minChunkLen, delta)]);
+		int minimum = Math.max(minChunkLen, newSize - size);
+		byte[] next = allocateChunk(minimum);
+		if (next.length < minimum) throw new IllegalArgumentException("Undersized buffer chunk");
+		addBuffer(next);
+	}
+
+	/** Return an exclusive writable chunk of at least minimum bytes. Shared arrays bypass this hook. */
+	protected byte[] allocateChunk(int minimum) {
+		return new byte[minimum];
 	}
 
 	private void addBuffer(byte[] next) {

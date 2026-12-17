@@ -5,6 +5,43 @@ import org.testng.annotations.Test;
 
 public class BufferAppendBoundaryTest {
   @Test
+  public void privateChunksAcceptFragmentsAndNeverOwnSharedInput() throws Exception {
+    java.util.List<byte[]> owned = new java.util.ArrayList<>();
+    FastByteBuffer buffer = new FastByteBuffer(2) {
+      @Override protected byte[] allocateChunk(int minimum) {
+        byte[] chunk = new byte[Math.max(8, minimum)];
+        owned.add(chunk);
+        return chunk;
+      }
+      @Override public void reset() {
+        super.reset();
+        for (byte[] chunk : owned) java.util.Arrays.fill(chunk, (byte) 0);
+        owned.clear();
+      }
+    };
+    FastByteArrayOutputStream stream = new FastByteArrayOutputStream(buffer);
+    byte[] shared = {4, 5};
+    stream.write(1);
+    stream.write(new byte[]{2, 3});
+    stream.writeShared(shared);
+    stream.write(6);
+    assertEquals(2, owned.size());
+    assertArrayEquals(new byte[]{1, 2, 3, 4, 5, 6}, stream.toByteArray());
+    stream.reset();
+    assertTrue(owned.isEmpty());
+    assertArrayEquals(new byte[]{4, 5}, shared);
+    stream.write(new byte[9]);
+    assertEquals(9, owned.get(0).length);
+  }
+
+  @Test(expectedExceptions = IllegalArgumentException.class)
+  public void shortAllocatorResultCannotSilentlyTruncateAnAppend() {
+    new FastByteBuffer(2) {
+      @Override protected byte[] allocateChunk(int minimum) { return new byte[minimum - 1]; }
+    }.append(new byte[9]);
+  }
+
+  @Test
   public void prefixWritesStopInsideSharedSegmentsAndRejectUnwrittenBytes() throws Exception {
     FastByteArrayOutputStream stream = new FastByteArrayOutputStream(8);
     stream.write(1);

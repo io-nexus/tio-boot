@@ -61,7 +61,9 @@ public class WebSocketTextTest {
     context.set(session);
     String large = new String(new char[16384 * 16]).replace('\0', 'x');
     for (String[] parts : new String[][]{{"[\"", large, "中文😀", large, "\"]"}, {large, ""},
-        {"\ud83d", "", "\ude80", large}, {"", "hello"}, {}}) {
+        {"\ud83d", "", "\ude80", large}, {"", "hello"}, {},
+        {large + "\ud83d", "", "", "\ude80\ud83d", "\ude80中\ud83d", "\ude80" + large},
+        {"\ud800", "\ud83d", "\ude80", "\udc00", "\ud800", ""}}) {
       byte[] expected = String.join("", parts).getBytes(StandardCharsets.UTF_8);
       WebSocketText text = WebSocketText.ofParts(parts);
       Arrays.fill(parts, "mutated");

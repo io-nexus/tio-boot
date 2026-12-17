@@ -7,6 +7,7 @@ import java.nio.CharBuffer;
 import java.nio.charset.CharsetEncoder;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.zip.Deflater;
 
 import nexus.io.tio.core.pool.ByteArrayPool;
@@ -15,7 +16,7 @@ import nexus.io.tio.utils.encoder.Utf8Utils;
 /** A queued text message with an exact byte budget, without a second full UTF-8 copy. */
 public final class WebSocketText {
   private static final ByteArrayPool BUFFERS = new ByteArrayPool(16384, 4);
-  private final String[] parts;
+  private final CharSequence[] parts;
   private final int length;
 
   public WebSocketText(String text) {
@@ -28,16 +29,41 @@ public final class WebSocketText {
     boolean high = false;
     for (String part : parts) {
       if (part.isEmpty()) continue;
-      if (high && Character.isLowSurrogate(part.charAt(0))) return new WebSocketText(String.join("", parts));
+      if (high && Character.isLowSurrogate(part.charAt(0))) return new WebSocketText(alignPairs(parts));
       high = Character.isHighSurrogate(part.charAt(part.length() - 1));
     }
     return parts.length == 0 ? new WebSocketText("") : new WebSocketText(parts);
   }
 
-  private WebSocketText(String[] parts) {
+  // Keep only the split pair together. Views avoid copying even very large neighboring strings.
+  private static CharSequence[] alignPairs(String[] parts) {
+    ArrayList<CharSequence> aligned = new ArrayList<>(parts.length);
+    int start = 0;
+    for (int i = 0; i < parts.length; i++) {
+      String part = parts[i];
+      if (part.isEmpty()) continue;
+      int end = part.length();
+      char last = part.charAt(end - 1);
+      if (Character.isHighSurrogate(last)) {
+        int next = i + 1;
+        while (next < parts.length && parts[next].isEmpty()) next++;
+        if (next < parts.length && Character.isLowSurrogate(parts[next].charAt(0))) {
+          if (start < end - 1) aligned.add(CharBuffer.wrap(part, start, end - 1));
+          aligned.add(new String(new char[]{last, parts[next].charAt(0)}));
+          start = 1;
+          continue;
+        }
+      }
+      if (start < end) aligned.add(start == 0 ? part : CharBuffer.wrap(part, start, end));
+      start = 0;
+    }
+    return aligned.toArray(new CharSequence[aligned.size()]);
+  }
+
+  private WebSocketText(CharSequence[] parts) {
     this.parts = parts;
     long bytes = 0;
-    for (String text : parts) bytes += Utf8Utils.length(text);
+    for (CharSequence text : parts) bytes += Utf8Utils.length(text);
     length = Math.toIntExact(bytes);
   }
 

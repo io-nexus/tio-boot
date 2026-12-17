@@ -217,7 +217,7 @@ public final class PerMessageDeflate {
     int length;
     try (Chunks out = new Chunks()) {
       // Only independent, replayable input can trade a second pass for a smaller peak.
-      // Keep one pass for small messages and expansion below 8:1.
+      // Keep one pass for small messages and ordinary expansion.
       if (!takeover) {
         long wire = 0;
         if (blocks == null) wire = input.length;
@@ -242,9 +242,17 @@ public final class PerMessageDeflate {
       return;
     }
     // Keep the wire blocks only while a replay can still avoid joining the expanded message.
+    long retain = out.retain;
     for (int i = 0; i < blocks.size(); i++) {
-      byte[] block = out.retain == Long.MAX_VALUE ? blocks.set(i, null) : blocks.get(i);
+      byte[] block = retain == Long.MAX_VALUE ? blocks.set(i, null) : blocks.get(i);
+      // A dense prefix can hide an extremely repetitive tail. Once past halfway, don't
+      // retain several MiB from a single block just to rediscover that we need a replay.
+      if (out.retain != Long.MAX_VALUE && i >= blocks.size() / 2) {
+        long burst = Math.max(REPLAY_THRESHOLD, (long) STREAM_RATIO * block.length);
+        out.retain = Math.min(out.retain, out.size + burst);
+      }
       inflatePart(inflater, block, block.length, out, max);
+      if (!out.counting) out.retain = retain;
     }
   }
 

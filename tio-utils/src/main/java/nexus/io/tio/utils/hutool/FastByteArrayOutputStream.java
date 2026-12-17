@@ -28,6 +28,11 @@ public class FastByteArrayOutputStream extends OutputStream {
     buffer = new FastByteBuffer(size);
   }
 
+  /** Use a specialized buffer for chunk allocation and reset, exclusively owned by this stream. */
+  protected FastByteArrayOutputStream(FastByteBuffer buffer) {
+    this.buffer = buffer;
+  }
+
   @Override
   public void write(byte[] b, int off, int len) {
     buffer.append(b, off, len);
