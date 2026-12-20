@@ -71,7 +71,7 @@ Tio-Boot 为开发者提供了高性能和高效的开发工具。然而，由�
 
 ## 快速开始
 
-Tio-Boot 已发布到 Maven 仓库：[Tio-Boot](https://central.sonatype.com/artifact/com.litongjava/tio-boot)
+当前源码沿用 `nexus.io:tio-boot:2.1.9`。若本地同版本 JAR 缺少新接口，请用 JDK 8 依次安装当前 `java-model` 和本仓库源码。可用 [nexus-bom](https://github.com/io-nexus/nexus-bom) 统一管理版本。
 
 在 `pom.xml` 中添加以下内容：
 ```xml
@@ -80,17 +80,17 @@ Tio-Boot 已发布到 Maven 仓库：[Tio-Boot](https://central.sonatype.com/art
   <java.version>1.8</java.version>
   <maven.compiler.source>${java.version}</maven.compiler.source>
   <maven.compiler.target>${java.version}</maven.compiler.target>
-  <tio-boot.version>2.1.2</tio-boot.version>
-  <jfinal-aop.version>1.3.8</jfinal-aop.version>
+  <tio-boot.version>2.1.9</tio-boot.version>
+  <jfinal-aop.version>1.4.0</jfinal-aop.version>
 </properties>
 <dependencies>
   <dependency>
-    <groupId>com.litongjava</groupId>
+    <groupId>nexus.io</groupId>
     <artifactId>tio-boot</artifactId>
     <version>${tio-boot.version}</version>
   </dependency>
   <dependency>
-    <groupId>com.litongjava</groupId>
+    <groupId>nexus.io</groupId>
     <artifactId>jfinal-aop</artifactId>
     <version>${jfinal-aop.version}</version>
   </dependency>  
@@ -99,37 +99,28 @@ Tio-Boot 已发布到 Maven 仓库：[Tio-Boot](https://central.sonatype.com/art
 
 ### 示例代码
 ```java
-package com.litongjava.tio.web.hello;
+package demo;
 
-import com.litongjava.annotation.AComponentScan;
-import com.litongjava.tio.boot.TioApplication;
+import nexus.io.model.body.RespBodyVo;
+import nexus.io.tio.boot.TioApplication;
+import nexus.io.tio.boot.http.TioRequestContext;
+import nexus.io.tio.boot.server.TioBootServer;
 
-@AComponentScan
 public class HelloApp {
   public static void main(String[] args) {
-    long start = System.currentTimeMillis();
-    //TioApplicationWrapper.run(HelloApp.class, args);
-    TioApplication.run(HelloApp.class, args);
-    long end = System.currentTimeMillis();
-    System.out.println((end - start) + "ms");
-  }
-}
-
-```
-
-```java
-package com.litongjava.open.chat.controller;
-
-import com.litongjava.annotation.RequestPath;
-
-@RequestPath("/")
-public class IndexController {
-  @RequestPath()
-  public String index() {
-    return "index";
+    TioApplication.run(HelloApp.class, () -> {
+      TioBootServer.me().getRequestRouter().get("/health",
+          request -> TioRequestContext.getResponse().setJson(RespBodyVo.ok("hello")));
+    }, args);
   }
 }
 ```
+
+启动后访问 `GET /health`。需要完整工程时，可用 [tio-boot-generator](https://github.com/io-nexus/tio-boot-generator) 生成 JDK 21 工程。
+
+### SSE 与 WebSocket（2.1.9）
+
+非分块 SSE 使用 `SseEmitter.openSse` 和 `sendSse`，发送返回 `false` 时应停止生产数据。用 `WsMessageRouter` 按消息类型分发，跨实例转发可选用 [tio-boot-websocket-redis](https://github.com/io-nexus/tio-boot-extensions)。`PublicHttpUrls` 提供 HTTP(S) 地址与解析结果检查，重定向目标也需重新检查。
 
 ## 常见问题解答
 

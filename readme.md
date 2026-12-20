@@ -70,7 +70,7 @@ Tio-Boot offers developers a high-performance and efficient development tool. Ho
 
 ## Quick Start
 
-Tio-Boot is available in the Maven repository: [Tio-Boot](https://central.sonatype.com/artifact/com.litongjava/tio-boot)  
+This source tree uses `nexus.io:tio-boot:2.1.9`. If a cached JAR lacks the new APIs, install the current `java-model` sources and then this repository with JDK 8. Use [nexus-bom](https://github.com/io-nexus/nexus-bom) for version management.
 
 Add the following to your `pom.xml`:
 ```xml
@@ -79,17 +79,17 @@ Add the following to your `pom.xml`:
   <java.version>1.8</java.version>
   <maven.compiler.source>${java.version}</maven.compiler.source>
   <maven.compiler.target>${java.version}</maven.compiler.target>
-  <tio-boot.version>2.1.2</tio-boot.version>
-  <jfinal-aop.version>1.3.9</jfinal-aop.version>
+  <tio-boot.version>2.1.9</tio-boot.version>
+  <jfinal-aop.version>1.4.0</jfinal-aop.version>
 </properties>
 <dependencies>
   <dependency>
-    <groupId>com.litongjava</groupId>
+    <groupId>nexus.io</groupId>
     <artifactId>tio-boot</artifactId>
     <version>${tio-boot.version}</version>
   </dependency>
   <dependency>
-    <groupId>com.litongjava</groupId>
+    <groupId>nexus.io</groupId>
     <artifactId>jfinal-aop</artifactId>
     <version>${jfinal-aop.version}</version>
   </dependency>  
@@ -98,35 +98,28 @@ Add the following to your `pom.xml`:
 
 ### Sample Code
 ```java
-package com.litongjava.tio.web.hello;
+package demo;
 
-import com.litongjava.jfinal.aop.annotation.AComponentScan;
-import com.litongjava.tio.boot.TioApplication;
+import nexus.io.model.body.RespBodyVo;
+import nexus.io.tio.boot.TioApplication;
+import nexus.io.tio.boot.http.TioRequestContext;
+import nexus.io.tio.boot.server.TioBootServer;
 
-@AComponentScan
 public class HelloApp {
   public static void main(String[] args) {
-    long start = System.currentTimeMillis();
-    TioApplication.run(HelloApp.class, args);
-    long end = System.currentTimeMillis();
-    System.out.println((end - start) + "ms");
+    TioApplication.run(HelloApp.class, () -> {
+      TioBootServer.me().getRequestRouter().get("/health",
+          request -> TioRequestContext.getResponse().setJson(RespBodyVo.ok("hello")));
+    }, args);
   }
 }
 ```
 
-```java
-package com.litongjava.tio.web.hello;
+Send `GET /health` after startup. To generate a complete JDK 21 project, see [tio-boot-generator](https://github.com/io-nexus/tio-boot-generator).
 
-import com.litongjava.tio.http.server.annotation.RequestPath;
+### SSE and WebSocket (2.1.9)
 
-@RequestPath("/")
-public class IndexController {
-  @RequestPath()
-  public String index() {
-    return "index";
-  }
-}
-```
+Use `SseEmitter.openSse` and `sendSse` for non-chunked SSE. Stop producing events if sending returns `false`. Use `WsMessageRouter` for dispatch by message type and the optional [tio-boot-websocket-redis](https://github.com/io-nexus/tio-boot-extensions) for cross-instance delivery. `PublicHttpUrls` provides HTTP(S) URL and resolved-address checks; check redirect targets separately.
 
 ## FAQ
 If you encounter any issues while using Tio-Boot, feel free to reach out using the contact information provided below.
